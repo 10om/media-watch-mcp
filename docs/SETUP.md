@@ -9,7 +9,7 @@ For a first install without a Git checkout, browser, or key, use the [quickstart
 | Python package, SQLite, and stdio MCP | Supported code path; Windows CI configured | Tested locally | Linux CI configured |
 | Collector lifecycle and locks | Win32 shared/exclusive locks and a Job Object | POSIX locks and process groups | POSIX locks and process groups |
 | IANA time zones | Installed with the wheel via `tzdata` | System time zone database | System time zone database; install `tzdata` if missing |
-| QR login | Interactive user desktop required; never use Session 0 | Graphical user session required | X11/Wayland user session required |
+| Login window | Interactive user desktop required | Graphical user session required | X11/Wayland user session required |
 | Autostart | Per-user logon task | LaunchAgent | User systemd unit |
 
 Native Windows installation, real social login/ingestion, and the 30-minute
@@ -20,7 +20,10 @@ browser profiles are not portable.
 ## Install from this release
 
 Install Python 3.11 or 3.12 for the managed collector. Python 3.10 remains
-supported for local indexing and the MCP server. In an activated virtual
+supported for local indexing and the MCP server. On Windows, install Node.js
+for the MediaCrawler adapter and ensure `node --version` works from the
+account and environment that run Media Watch. Restart the process after
+changing PATH. In an activated virtual
 environment, run `python -m pip install .` from the release checkout, or install
 its wheel with `python -m pip install <wheel>`.
 
@@ -58,6 +61,9 @@ directory when present. Do not commit your data directory or browser profiles.
   profiles, local pauses, and eligibility that still needs verification.
   An occupied port may be your
   existing listener; use `service status` or choose a different port.
+  On Windows, `checks.collector_runtime` verifies that the collector can
+  run Node.js via PyExecJS. To open a visible login window from a scheduled
+  task, run the task only when the Windows user is signed in.
 - **Login:** Finish normal sign-in in the Playwright window. The session is
   reused on later collections while the platform accepts it. If the login or
   browser fails, follow `reason` and `next_action`. When there is an active
@@ -73,11 +79,15 @@ directory when present. Do not commit your data directory or browser profiles.
   HTTPX budget is 18; a budget-limited run remains a partial result and the
   product does not automatically raise the cap.
 - **Local accounts page:** Run `media_watch login-web` and open
-  `http://127.0.0.1:18893/`. The local browser may display a QR from the
-  existing platform login flow. Use **Open window** for platforms whose QR
-  cannot be shown or that request further interaction. The control server is
-  separate from MCP. QR images are memory only. It still requires an active
-  desktop; keep it out of SSH forwards and reverse proxies.
+  `http://127.0.0.1:18893/` on the collector host. **Web QR** can use a
+  visible window in an interactive session and starts Chromium without a window
+  when the account service has no desktop. The service account needs access to
+  Chromium and the browser profiles. The platform must provide a usable QR.
+  If it asks for interaction on the login page, use
+  **Open window** or `media_watch login PLATFORM` in the collector's graphical
+  session, with the same collector configuration. The page shows failures
+  and retry delays. QR images are memory only. Keep the local account port
+  out of SSH forwards and reverse proxies.
 - **Keys:** `media_watch config set youtube` (or `amap`, `reddit`) asks
   for keys without putting them in shell history. It stores them locally
   (Windows DPAPI under the current user; on Unix an owner-only local file).

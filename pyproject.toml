@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "media-watch-mcp"
-version = "0.9.2"
+version = "0.9.3"
 description = "A local-first MCP server for evidence-aware research and monitoring across configured media sources"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -29,3 +29,6 @@ Issues = "https://github.com/10om/media-watch-mcp/issues"
 
 [tool.setuptools.packages.find]
 include = ["media_watch*"]
+
+[tool.setuptools.package-data]
+media_watch = ["account_ui/*.html", "account_ui/*.css", "account_ui/*.js"]

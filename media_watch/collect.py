@@ -349,6 +349,12 @@ if opts.get('manual_login') or opts.get('stop_for_login'):
             login_stage('checking_session')
             return result
         login_cls.begin=begin_login
+        if opts['platform']=='dy' and hasattr(login_cls,'check_page_display_slider'):
+            async def require_manual_verification(self,*args,**kwargs):
+                if opts.get('headless_login'):
+                    raise StopCollection('login_interaction_required')
+                await self.context_page.locator('#captcha-verify-image').wait_for(state='hidden',timeout=0)
+            login_cls.check_page_display_slider=require_manual_verification
         if hasattr(getattr(login_mod,'utils',None),'show_qrcode'):
             # Upstream's external image viewer may write a temporary QR file
             # and assumes a Unix viewer. The normal site remains on screen.
@@ -374,13 +380,21 @@ if opts.get('manual_login') or opts.get('stop_for_login'):
                 except (OSError,ValueError):
                     return
             login_mod.utils.show_qrcode=show_local_qr
-        if opts['platform']=='wb' and hasattr(getattr(login_mod,'utils',None),'find_login_qrcode'):
-            original_qr=login_mod.utils.find_login_qrcode
+        def watch_qr_lookup(original):
             async def observe_qrcode(*args,**kwargs):
-                qr=await original_qr(*args,**kwargs)
+                from playwright.async_api import TimeoutError as BrowserTimeout
+                try:
+                    qr=await original(*args,**kwargs)
+                except BrowserTimeout:
+                    login_stage('qr_not_found')
+                    raise
                 login_stage('qr_found' if qr else 'qr_not_found')
                 return qr
-            login_mod.utils.find_login_qrcode=observe_qrcode
+            return observe_qrcode
+        for name in ('find_login_qrcode','find_qrcode_img_from_canvas'):
+            lookup=getattr(getattr(login_mod,'utils',None),name,None)
+            if lookup:
+                setattr(login_mod.utils,name,watch_qr_lookup(lookup))
         async def finish_login(self,*args,**kwargs):
             if entered_login:
                 client=getattr(self,{'bili':'bili','xhs':'xhs','dy':'dy','ks':'ks','wb':'wb',
@@ -690,14 +704,14 @@ finally:
 """
 
 
-def command(cfg,target,out,*,manual_login=False,search_page=1,hide_selector=False):
+def command(cfg,target,out,*,manual_login=False,headless_login=False,search_page=1,hide_selector=False):
     selector={"search":"--keywords","detail":"--specified_id","creator":"--creator_id"}[target.mode]
     posts=min(target.posts,LIVE_POSTS_CAP) if target.mode=="search" and target.platform=="bili" else target.posts
     def boolarg(x):
         return "true" if x else "false"
     return [
         cfg.python,"-c",BOOT,"--platform",target.platform,"--type",target.mode,selector,'ephemeral' if hide_selector else target.selector,
-        "--headless",boolarg(not manual_login),"--lt","qrcode","--enable_ip_proxy","false","--max_concurrency_num","1","--start",str(search_page),
+        "--headless",boolarg(not manual_login or headless_login),"--lt","qrcode","--enable_ip_proxy","false","--max_concurrency_num","1","--start",str(search_page),
         "--crawler_max_notes_count",str(posts),"--get_comment",boolarg(target.comments),
         "--get_sub_comment",boolarg(target.replies),"--max_comments_count_singlenotes",str(max(target.comments,1)),
         "--get_media",boolarg(target.media),"--save_data_option","jsonl","--save_data_path",str(out),
@@ -788,7 +802,9 @@ def login(store,cfg,platform,*,observer=None,cancel=None):
     if platform not in cfg.live_search_platforms and platform not in cfg.detail_platforms and not any(
             t.platform==platform for t in cfg.targets.values()):
         return {"status":"platform_not_enabled","platform":platform}
-    if not compat.desktop_available():
+    # QR images are returned through the observer. Only the window mode needs
+    # access to a graphical desktop. Both modes use the same profile and guards.
+    if observer is None and not compat.desktop_available():
         return {"status":"failed","reason":"no_desktop_session","next_action":"sign_in_to_a_desktop_session",
                 "platform":platform}
     target=Target(platform=platform,mode="search",selector="login",posts=1)
@@ -965,6 +981,7 @@ PLATFORM_RATE_LIMIT=re.compile(
 LOCAL_SETUP_ERROR=re.compile(
     rb"\bModuleNotFoundError:|\bImportError:|BrowserType\.launch(?:_persistent_context)?: Executable doesn't exist"
     rb"|Looks like Playwright was just installed")
+NODE_RUNTIME_ERROR=re.compile(rb"RuntimeUnavailableError:|Could not find an available JavaScript runtime")
 BROWSER_LAUNCH_ERROR=re.compile(rb"BrowserType\.launch(?:_persistent_context)?:")
 LOGIN_STAGES={
     b"login_page":"login_page",b"qr_found":"qr_found",b"qr_not_found":"qr_not_found",
@@ -993,13 +1010,14 @@ def wait_with_guard(proc,deadline,stderr_log=None,*,observer=None,cancel=None):
                 if line.startswith(b"MEDIA_WATCH_QR:"):
                     # Credentials only have an in-memory route to the local login UI.
                     if observer and (qr:=re.fullmatch(rb"MEDIA_WATCH_QR:([a-zA-Z0-9+/=]{32,60000})",line)):
+                        signals["qr_captured"]=True
                         observer("qr_ready",qr[1].decode("ascii"))
                     continue
                 # MC may print entire platform responses, temporary access tokens,
                 # cookies or personal content. Persist only bounded control markers;
                 # the unmodified line remains available to the in-memory risk scanner.
                 safe_log=None
-                if re.fullmatch(rb'MEDIA_WATCH_STOP:(?:platform_block|platform_rate_limit:\d{1,12}|http_budget|login_required|login_session_unverified|login_complete)',line):
+                if re.fullmatch(rb'MEDIA_WATCH_STOP:(?:platform_block|platform_rate_limit:\d{1,12}|http_budget|login_required|login_session_unverified|login_interaction_required|login_complete)',line):
                     safe_log=line
                 elif re.fullmatch(rb'MEDIA_WATCH_LOGIN:(?:login_page|qr_found|qr_not_found|checking_session|verified)',line):
                     safe_log=line
@@ -1009,6 +1027,8 @@ def wait_with_guard(proc,deadline,stderr_log=None,*,observer=None,cancel=None):
                     safe_log=b'MEDIA_WATCH_OBSERVED:platform_block'
                 elif PLATFORM_RATE_LIMIT.search(line):
                     safe_log=b'MEDIA_WATCH_OBSERVED:platform_rate_limit'
+                elif NODE_RUNTIME_ERROR.search(line):
+                    safe_log=b'MEDIA_WATCH_OBSERVED:node_runtime_unavailable'
                 elif LOCAL_SETUP_ERROR.search(line):
                     safe_log=b'MEDIA_WATCH_OBSERVED:local_setup_error'
                 if log_fh and safe_log:
@@ -1036,6 +1056,8 @@ def wait_with_guard(proc,deadline,stderr_log=None,*,observer=None,cancel=None):
                     signals["stop"]="login_required"
                 elif line==b"MEDIA_WATCH_STOP:login_session_unverified":
                     signals["stop"]="login_session_unverified"
+                elif line==b"MEDIA_WATCH_STOP:login_interaction_required":
+                    signals["stop"]="login_interaction_required"
                 elif line==b"MEDIA_WATCH_STOP:login_complete":
                     signals["login_complete"]=True
                 elif line.startswith(b"MEDIA_WATCH_LOGIN:"):
@@ -1048,6 +1070,8 @@ def wait_with_guard(proc,deadline,stderr_log=None,*,observer=None,cancel=None):
                     reason=match[1].decode("ascii")
                     skipped=signals.setdefault("media_skips",{})
                     skipped[reason]=skipped.get(reason,0)+1
+                elif NODE_RUNTIME_ERROR.search(line):
+                    signals["node_runtime_error"]=True
                 elif LOCAL_SETUP_ERROR.search(line):
                     signals["local_setup_error"]=True
                 elif BROWSER_LAUNCH_ERROR.search(line):
@@ -1091,7 +1115,8 @@ def wait_with_guard(proc,deadline,stderr_log=None,*,observer=None,cancel=None):
                 continue
             reader.join(timeout=0.25)
             if not stop_now.is_set():
-                fallback=("crawler_setup_failed" if signals.get("local_setup_error")
+                fallback=("node_runtime_unavailable" if signals.get("node_runtime_error")
+                          else "crawler_setup_failed" if signals.get("local_setup_error")
                           else "browser_launch_failed" if signals.get("browser_launch_error")
                           else "crawler_exit" if code else None)
                 return signals.get("stop",fallback),signals
@@ -1214,6 +1239,7 @@ def _run(store,cfg,name,t,source,*,candidate_limit,detail_ref=None,discovery_pag
         selected=(cfg.deadline.comments if t.comments else None) or getattr(cfg.deadline,t.mode,None)
         if selected is not None:
             deadline=selected
+    headless_login=bool(manual_login and observer is not None and not compat.desktop_available())
     if manual_login:
         deadline=120 if observer else 240
     with TemporaryDirectory(prefix="mc-run-",dir=store.path.parent) as folder, compat.export_lease(folder) as export_fds:
@@ -1230,6 +1256,7 @@ def _run(store,cfg,name,t,source,*,candidate_limit,detail_ref=None,discovery_pag
                                                         "bili_send_interval":bili_send_gap,
                                                         "deadline":deadline,
                                                         "manual_login":manual_login,"web_qr":observer is not None,
+                                                        "headless_login":headless_login,
                                                         "stop_for_login":cfg.require_saved_login or audio_only_bili,
                                                         "httpx_cap":cfg.limits.max_httpx_requests_per_run}),
              "PYTHONUNBUFFERED":"1","PYTHONUTF8":"1"}
@@ -1243,7 +1270,8 @@ def _run(store,cfg,name,t,source,*,candidate_limit,detail_ref=None,discovery_pag
             if cfg.browser_path:
                 env["PLAYWRIGHT_BROWSERS_PATH"]=cfg.browser_path
             proc=compat.launch_collector(
-                command(cfg,upstream_target,out,manual_login=manual_login,search_page=search_page,hide_selector=hide_selector),
+                command(cfg,upstream_target,out,manual_login=manual_login,headless_login=headless_login,
+                        search_page=search_page,hide_selector=hide_selector),
                 cwd=cfg.checkout,env=env,leases=(*lock_fds,*export_fds))
             failed,signals=wait_with_guard(proc,deadline,
                 stderr_log=os.path.join(cfg.checkout,f".media-watch-{t.platform}-guard.log"),
@@ -1293,6 +1321,8 @@ def _run(store,cfg,name,t,source,*,candidate_limit,detail_ref=None,discovery_pag
             report.update(status="rate_limited",failure_kind="platform_rate_limit",
                           next_action="wait_for_platform_budget",
                           platform_retry_after_seconds=signals.get("platform_retry_after",0))
+        elif failed=="node_runtime_unavailable":
+            report.update(failure_kind="local_setup",next_action="install_nodejs_and_restart_with_node_on_path")
         elif failed in {"crawler_setup_failed","crawler_start_failed","browser_launch_failed"}:
             report.update(failure_kind="local_setup",next_action="check_local_browser_and_dependencies")
         elif failed=="crawler_exit":
@@ -1306,16 +1336,21 @@ def _run(store,cfg,name,t,source,*,candidate_limit,detail_ref=None,discovery_pag
             stage=signals.get("login_stage")
             if failed is None and signals.get("login_complete"):
                 return {**report,"mode":"login","status":"ok","reason":None,"login_stage":"verified"}
-            if failed in {None,"login_session_unverified"} or (failed=="crawler_timeout" and stage in {
-                    "login_page","qr_found","qr_not_found","checking_session"}):
-                reason=("login_qr_not_found" if stage=="qr_not_found" else
-                        "login_session_unverified" if stage=="checking_session" else
-                        "login_timeout" if failed=="crawler_timeout" else failed or "login_unverified")
+            reason=failed
+            if failed=="login_interaction_required":
+                report.update(failure_kind="login_unverified",next_action="open_the_platform_window")
+            elif failed=="login_session_unverified" or (stage=="checking_session" and failed in {None,"crawler_timeout"}):
+                reason="login_session_unverified"
+            elif failed in {None,"crawler_timeout","crawler_exit"} and stage=="qr_not_found":
+                reason="login_qr_not_found"
+            elif failed in {None,"crawler_timeout"} and stage=="qr_found":
+                reason="login_timeout" if not observer or signals.get("qr_captured") else "login_qr_not_found"
+            elif failed is None:
+                reason="login_qr_not_found" if observer and stage=="login_page" else "login_unverified"
+            if reason in {"login_unverified","login_qr_not_found","login_session_unverified","login_timeout"}:
                 report.update(failure_kind="login_unverified",
-                              next_action="check_login_page" if stage in {"login_page","qr_not_found",None}
+                              next_action="check_login_page" if reason=="login_qr_not_found"
                               else "complete_and_verify_platform_login")
-            else:
-                reason=failed
             return {**report,"mode":"login","status":"rate_limited" if failed=="platform_rate_limit" else "failed",
                     "reason":reason,"login_stage":stage}
         if failed=="login_required":

@@ -29,6 +29,7 @@ def main():
     paths.extend(ROOT / fn for fn in ('tools/build_release.py','tools/check_http.py'))
     paths.extend(sorted((ROOT / 'tests').glob('test_*.py')))
     paths.extend((ROOT / 'media_watch').glob('*.py'))
+    paths.extend(ROOT / 'media_watch/account_ui' / name for name in ('index.html','accounts.css','accounts.js'))
     paths.extend(ROOT / 'examples' / name for name in EXAMPLES)
     paths.extend(ROOT / 'skills/media-watch' / name for name in
                  ('SKILL.md','SKILL.zh-CN.md','README.md','references/browser-evidence.md',

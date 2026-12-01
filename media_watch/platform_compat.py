@@ -53,8 +53,14 @@ else:
                       C.c_int, C.c_void_p, W.DWORD)
     _session_id = _api(kernel, "ProcessIdToSessionId", W.BOOL, W.DWORD, C.POINTER(W.DWORD))
     user = C.WinDLL("user32", use_last_error=True)
-    _input_desktop = _api(user, "OpenInputDesktop", W.HANDLE, W.DWORD, W.BOOL, W.DWORD)
-    _close_desktop = _api(user, "CloseDesktop", W.BOOL, W.HANDLE)
+    _window_station = _api(user, "GetProcessWindowStation", W.HANDLE)
+    _user_object_info = _api(user, "GetUserObjectInformationW", W.BOOL, W.HANDLE, C.c_int,
+                            C.c_void_p, W.DWORD, C.POINTER(W.DWORD))
+    _get_username = _api(C.WinDLL("advapi32", use_last_error=True), "GetUserNameW", W.BOOL,
+                         W.LPWSTR, C.POINTER(W.DWORD))
+
+    class _UserObjectFlags(C.Structure):
+        _fields_ = [("inherited", W.BOOL), ("reserved", W.BOOL), ("flags", W.DWORD)]
 
 
 def missing_timezones():
@@ -73,11 +79,15 @@ def desktop_available():
         session = W.DWORD()
         if not _session_id(os.getpid(), C.byref(session)) or not session.value:
             return False
-        desktop = _input_desktop(0, False, 1)  # DESKTOP_READOBJECTS
-        if not desktop:
+        station = _window_station()
+        if not station:
             return False
-        _close_desktop(desktop)
-        return True
+        # A visible window station can host an interactive window without
+        # asking for access to whichever desktop currently receives input.
+        info = _UserObjectFlags()
+        needed = W.DWORD()
+        return bool(_user_object_info(station, 1, C.byref(info), C.sizeof(info), C.byref(needed))
+                    and info.flags & 1)  # UOI_FLAGS, WSF_VISIBLE
     if os.sys.platform == "darwin":
         try:
             return Path("/dev/console").stat().st_uid == os.getuid()
@@ -159,8 +169,18 @@ def collector_environment():
     if WINDOWS:
         names += ["SYSTEMROOT", "WINDIR", "COMSPEC", "USERPROFILE", "HOMEDRIVE",
                   "HOMEPATH", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
-                  "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432"]
-    return {key: os.environ[key] for key in names if key in os.environ}
+                  "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "USERNAME", "USERDOMAIN",
+                  "PATHEXT", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "OS"]
+    env = {key: os.environ[key] for key in names if key in os.environ}
+    if WINDOWS:
+        if not env.get("PATHEXT"):
+            env["PATHEXT"] = ".COM;.EXE;.BAT;.CMD"
+        if not env.get("USERNAME"):
+            buffer = C.create_unicode_buffer(257)
+            size = W.DWORD(len(buffer))
+            if _get_username(buffer, C.byref(size)):
+                env["USERNAME"] = buffer.value
+    return env
 
 
 def launch_collector(args, *, cwd, env, leases):

@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from media_watch import accounts, collect, onboarding, platform_compat as compat, tags
+from media_watch.guard import run_history
 from media_watch.mediacrawler import import_export
 from media_watch.store import Store
 from media_watch.models import Batch
@@ -160,6 +161,76 @@ class BrowserBridge(unittest.TestCase):
 
 
 class LoginWeb(unittest.TestCase):
+    @unittest.skipUnless(compat.WINDOWS,"Windows collector process environment")
+    def test_windows_collector_child_receives_runtime_environment(self):
+        inputs={"USERNAME":"media-user","PATHEXT":".COM;.EXE;.BAT;.CMD",
+                "PATH":r"C:\Node","PYTHONPATH":"untrusted","AMAP_API_KEY":"private"}
+        with patch.dict(os.environ,inputs,clear=True):
+            env=compat.collector_environment()
+            self.assertEqual(env,{key:inputs[key] for key in ("USERNAME","PATHEXT","PATH")})
+        with patch.dict(os.environ,{"USERNAME":"media-user"},clear=True):
+            self.assertIn(".EXE",compat.collector_environment()["PATHEXT"])
+
+    @unittest.skipUnless(compat.WINDOWS,"Windows window station API")
+    def test_windows_desktop_is_based_on_the_process_window_station(self):
+        def find_session(_pid, pointer):
+            compat.C.cast(pointer,compat.C.POINTER(compat.W.DWORD)).contents.value=1
+            return True
+
+        def visible_flags(_station,_index,pointer,_length,_needed):
+            compat.C.cast(pointer,compat.C.POINTER(compat._UserObjectFlags)).contents.flags=1
+            return True
+
+        with patch.object(compat,"_session_id",side_effect=find_session), \
+                patch.object(compat,"_window_station",return_value=99), \
+                patch.object(compat,"_user_object_info",side_effect=visible_flags) as flags:
+            self.assertTrue(compat.desktop_available())
+            flags.side_effect=None
+            flags.return_value=False
+            self.assertFalse(compat.desktop_available())
+
+    @patch("media_watch.platform_compat.desktop_available",return_value=False)
+    def test_web_login_uses_headless_collector_without_a_desktop(self,_desktop):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            store=Store(root/"index")
+            cfg=collect.Config(checkout=tmp,python=sys.executable,live_search_platforms=["wb"])
+            (root/"config.py").write_text("CRAWLER_MAX_SLEEP_SEC=0\n",encoding="utf-8")
+            module=root/"media_platform"/"weibo"
+            module.mkdir(parents=True)
+            (module/"login.py").write_text("class WeiboLogin:\n    async def begin(self): pass\n",encoding="utf-8")
+            (module/"core.py").write_text("class WeiboCrawler:\n    async def search(self): pass\n",encoding="utf-8")
+            marker="cXVlcnkgY3JlZGVudGlhbCBleGFtcGxl"
+            (root/"main.py").write_text(
+                "import sys, time\n"
+                "from pathlib import Path\n"
+                "assert sys.argv[sys.argv.index('--headless')+1]=='true'\n"
+                "print('MEDIA_WATCH_LOGIN:qr_found',file=sys.stderr,flush=True)\n"
+                f"print('MEDIA_WATCH_QR:{marker}',file=sys.stderr,flush=True)\n"
+                "while not Path('finish').exists(): time.sleep(0.02)\n",
+                encoding="utf-8")
+            self.assertEqual(collect.login(store,cfg,"wb")["reason"],"no_desktop_session")
+            self.assertEqual(run_history(tmp,"wb",5)["runs"],[])
+            local=accounts.Accounts(store,cfg)
+            try:
+                session=local.start("wb")
+                for _ in range(150):
+                    observed=local.status("wb",session["session_id"])
+                    if "qr_png" in observed or observed["state"] not in accounts.ACTIVE:
+                        break
+                    time.sleep(.02)
+                self.assertEqual(observed.get("qr_png"),marker,observed)
+                (root/"finish").touch()
+                local.sessions["wb"].thread.join(5)
+                status=local.status("wb",session["session_id"])
+                self.assertEqual((status["state"],status["reason"]),("timeout","timeout"))
+                self.assertNotIn("qr_png",status)
+                self.assertNotIn(marker,(root/".media-watch-wb-guard.log").read_text(encoding="utf-8"))
+                row=local.summary()["accounts"]["wb"]
+                self.assertEqual(row["login_hold"]["status"],"cooldown")
+            finally:
+                local.close()
+
     def test_http_origin_host_idempotence_and_qr_never_in_summary(self):
         with TemporaryDirectory() as tmp:
             store=Store(Path(tmp)/"index")

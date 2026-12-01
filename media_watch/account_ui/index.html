@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Media Watch · 平台账号</title>
+  <link rel="stylesheet" href="/accounts.css">
+  <script defer src="/accounts.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-inner">
+      <div class="brand"><span class="mark" aria-hidden="true">M</span> Media Watch</div>
+      <span class="local"><i aria-hidden="true"></i> 本机管理</span>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="intro">
+      <div>
+        <h1>平台账号</h1>
+        <p>登录你要采集的平台，查看各账号最近的验证结果。</p>
+      </div>
+      <button id="refresh" type="button" class="button secondary">刷新状态</button>
+    </div>
+    <aside class="notice" id="environment" aria-live="polite">
+      <span class="notice-icon" aria-hidden="true">i</span>
+      <div><strong id="environment-title">正在检查运行环境</strong><p id="environment-detail"></p></div>
+    </aside>
+    <div class="section-head">
+      <h2>平台列表</h2>
+      <span id="counts" class="muted"></span>
+    </div>
+    <div id="service-error" class="service-error" role="status" hidden></div>
+    <div id="accounts" class="grid" aria-label="平台列表"></div>
+  </main>
+  <template id="account-card">
+    <article class="card">
+      <header class="card-head">
+        <span class="avatar" aria-hidden="true"></span>
+        <h3></h3>
+        <span class="badge"></span>
+      </header>
+      <p class="checked muted"></p>
+      <div class="session" hidden>
+        <div class="session-head"><strong class="phase"></strong><span class="countdown"></span></div>
+        <p class="detail"></p>
+        <img class="qr" alt="平台登录二维码" hidden>
+      </div>
+      <p class="hold" hidden></p>
+      <p class="feedback" aria-live="polite" hidden></p>
+      <div class="actions">
+        <button class="button primary scan" type="button">网页扫码</button>
+        <button class="button secondary desktop" type="button">打开窗口</button>
+        <button class="button secondary cancel" type="button" hidden>取消</button>
+        <button class="button text logout" type="button" hidden>退出</button>
+      </div>
+    </article>
+  </template>
+</body>
+</html>

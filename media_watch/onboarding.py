@@ -185,6 +185,34 @@ def _browser_check(cfg, *, launch=False):
                                                if launch else "check_collector_python_and_playwright")}
 
 
+def _windows_collector_runtime(cfg):
+    """Check the isolated child environment without importing any platform adapter."""
+    if not Path(cfg.python).is_file():
+        return {"status":"missing", "next_action":"run_media_watch_init"}
+    probe = (
+        "import getpass, sys\n"
+        "try:\n    getpass.getuser()\n"
+        "except (ImportError, OSError):\n    sys.exit(3)\n"
+        "try:\n    import execjs\n"
+        "except ImportError:\n    sys.exit(4)\n"
+        "try:\n    assert execjs.get('Node').eval('1 + 1') == 2\n"
+        "except Exception:\n    sys.exit(5)\n"
+    )
+    try:
+        result = subprocess.run([cfg.python, "-I", "-c", probe],
+                                env=compat.collector_environment(), capture_output=True, timeout=12)
+    except (OSError, subprocess.SubprocessError):
+        return {"status":"failed", "next_action":"check_collector_python"}
+    if result.returncode == 0:
+        return {"status":"verified", "runtime":"node"}
+    reason, action = {
+        3: ("windows_username_unavailable", "run_under_a_windows_user_account"),
+        4: ("execjs_unavailable", "install_collector_dependencies"),
+        5: ("node_runtime_unavailable", "install_nodejs_and_restart_with_node_on_path"),
+    }.get(result.returncode, ("collector_runtime_failed", "check_collector_python"))
+    return {"status":"failed", "reason":reason, "next_action":action}
+
+
 def init(layout, *, index_only=False, db=None):
     layout.root.mkdir(parents=True, exist_ok=True, mode=0o700)
     with os.fdopen(compat.open_append_private(layout.root / ".setup.lock"), "ab") as lock:
@@ -282,7 +310,7 @@ def doctor(layout, *, db=None, config=None, port=8000, index_only=False, validat
               "timezone":{"status":"missing" if zones else "ok", "zones_missing":zones,
                           **({"next_action":"install_tzdata_in_the_media_watch_environment"} if zones else {})},
               "desktop":{"status":"available_unverified" if compat.desktop_available() else "unavailable",
-                         "required_for":"normal_browser_login","headless_does_not_prove_login":True},
+                         "required_for":"desktop_window_login","headless_does_not_prove_login":True},
               "port":{"port":port,**_port(port)}}
     checks["keys"] = {name:{"status":"configured_unverified" if all(os.environ.get(k,"").strip() for k in env)
                             else "not_configured","environment":list(env)} for name,env in KEYS.items()}
@@ -304,6 +332,9 @@ def doctor(layout, *, db=None, config=None, port=8000, index_only=False, validat
                               "missing":missing,"managed_path":managed,"changed":changed,
                               "next_action":"repair_or_reinstall_the_collector_checkout" if missing or changed else None}
         checks["browser"] = _browser_check(cfg,launch=True)
+        if compat.WINDOWS:
+            checks["collector_runtime"] = _windows_collector_runtime(cfg)
+            problems |= checks["collector_runtime"]["status"] != "verified"
         platforms = set(cfg.live_search_platforms) | set(cfg.detail_platforms) | {t.platform for t in cfg.targets.values()}
         checks["profiles"] = {p:login_status(cfg,p) for p in sorted(platforms)}
         problems |= bool(missing or changed) or checks["browser"]["status"] != "launch_verified"

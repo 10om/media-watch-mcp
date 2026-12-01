@@ -9,7 +9,7 @@ Media Watch is a local-first MCP server for cross-platform research and monitori
 Install Python 3.10 or newer. Create and activate a virtual environment with [the quickstart](docs/QUICKSTART.md), then run:
 
 ```bash
-python -m pip install https://github.com/10om/media-watch-mcp/releases/download/v0.9.2/media_watch_mcp-0.9.2-py3-none-any.whl
+python -m pip install https://github.com/10om/media-watch-mcp/releases/download/v0.9.3/media_watch_mcp-0.9.3-py3-none-any.whl
 media_watch init --index-only
 media_watch demo
 media_watch mcp-config

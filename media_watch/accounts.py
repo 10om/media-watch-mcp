@@ -1,13 +1,15 @@
 """A separate local-only browser UI for operator login; never mounted on MCP."""
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.resources import files
 import json
 from pathlib import Path
 import secrets
 import shutil
 from threading import Event, Lock, Thread
-from time import monotonic
+from time import monotonic, time
 from urllib.parse import parse_qs, urlsplit
+import sys
 
 from . import collect, platform_compat as compat
 from .guard import locked_state, run_locks
@@ -16,75 +18,11 @@ from .store import now
 
 ACTIVE = {"launching","waiting_scan","qr_ready","checking_session"}
 LOGIN_SECONDS = 120
-HTML = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="referrer" content="no-referrer">
-<title>Media Watch Accounts</title><h1>Media Watch Accounts / 平台登录</h1>
-<p>Local desktop only. Complete verification in the normal platform window if required.</p>
-<p>仅本机桌面使用。平台要求验证时，请在平台窗口手动操作。</p>
-<div id="accounts"></div><script src="/accounts.js" defer></script></html>"""
-SCRIPT = """
-const box = document.querySelector('#accounts'), views=new Map(), requested=new Set();
-async function api(path, data) {
-    const res=await fetch(path,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-    return await res.json();
+ASSETS = {
+    "/": ("index.html", "text/html"),
+    "/accounts.js": ("accounts.js", "text/javascript"),
+    "/accounts.css": ("accounts.css", "text/css"),
 }
-function btn(name,f) {
-    const button=document.createElement('button'); button.textContent=name;
-    button.onclick=async()=>{button.disabled=true; try{await f()}finally{button.disabled=false}};
-    return button;
-}
-function row(p) {
-    if(views.has(p)) return views.get(p);
-    const section=document.createElement('section'), title=document.createElement('h2'),
-        status=document.createElement('p'), qr=document.createElement('img');
-    title.textContent=p; qr.hidden=true; qr.alt='Login QR / 登录二维码';
-    const action=(name,data)=>btn(name,async()=>{
-        const r=await api('/accounts/'+p+'/'+data.action,data.body||{});
-        if(r.session_id && (data.action==='login'||data.action==='desktop')) requested.add(r.session_id);
-        await refresh();
-        if(r.reason) status.textContent=r.reason+(r.next_action?' · '+r.next_action:'');
-    });
-    section.append(title,
-      action('Scan QR / 扫码',{action:'login'}),
-      action('Open window / 打开窗口',{action:'desktop'}),
-      action('Cancel / 取消',{action:'cancel'}),
-      btn('Log out / 退出登录',async()=>{
-        if(!confirm('Delete this platform’s local browser profile? / 确认清除此平台的登录目录？')) return;
-        const r=await api('/accounts/'+p+'/logout',{confirm:p});
-        await refresh();
-        if(r.reason) status.textContent=r.reason+(r.next_action?' · '+r.next_action:'');
-      }),status,qr);
-    box.append(section); const v={status,qr}; views.set(p,v); return v;
-}
-let pending=false;
-async function refresh() {
-  if(pending) return;
-  pending=true;
-  try {
-    const all=await api('/accounts');
-    for(const [p,a] of Object.entries(all.accounts)) {
-      const v=row(p), s=a.session;
-      let message=[a.state,a.last_checked_at,a.last_failure].filter(Boolean);
-      if(s) {
-        message.push(s.state);
-        if(s.seconds_remaining!==null) message.push(s.seconds_remaining+' s');
-        if(s.reason) message.push(s.reason);
-        if(s.next_action) message.push(s.next_action);
-      }
-      v.status.textContent=message.join(' · ');
-      let url=null;
-      if(s && s.state==='qr_ready' && requested.has(s.session_id)) {
-        const result=await api('/accounts/'+p+'/login/status?session_id='+encodeURIComponent(s.session_id));
-        if(result.qr_png) url='data:image/png;base64,'+result.qr_png;
-      }
-      v.qr.hidden=!url;
-      if(url && v.qr.getAttribute('src')!==url) v.qr.setAttribute('src',url);
-      if(!url) v.qr.removeAttribute('src');
-      if(s && s.seconds_remaining===null) requested.delete(s.session_id);
-    }
-  } finally {pending=false}
-}
-refresh(); setInterval(refresh,2000);
-"""
 
 
 @dataclass
@@ -92,6 +30,7 @@ class Session:
     id: str = field(default_factory=lambda:secrets.token_urlsafe(24))
     state: str = "launching"
     deadline: float = 0
+    mode: str = "web"
     qr: str | None = None
     reason: str | None = None
     next_action: str | None = None
@@ -99,7 +38,7 @@ class Session:
     thread: Thread | None = None
 
     def public(self, qr=False):
-        return {"session_id":self.id,"state":self.state,"reason":self.reason,"next_action":self.next_action,
+        return {"session_id":self.id,"state":self.state,"mode":self.mode,"reason":self.reason,"next_action":self.next_action,
                 "seconds_remaining":max(0,int(self.deadline-monotonic()+0.999)) if self.state in ACTIVE else None,
                 **({"qr_png":self.qr} if qr and self.state=="qr_ready" and self.qr and self.deadline>monotonic() else {})}
 
@@ -119,7 +58,8 @@ class Accounts:
                 return {"status":"failed","reason":"shutting_down","next_action":"wait_for_shutdown"}
             if old and old.state in ACTIVE:
                 return {"status":"ok",**old.public()}
-            s=self.sessions[platform]=Session(deadline=monotonic()+(LOGIN_SECONDS if web else 240))
+            s=self.sessions[platform]=Session(deadline=monotonic()+(LOGIN_SECONDS if web else 240),
+                                              mode="web" if web else "desktop")
             s.thread=Thread(target=self._work,args=(platform,s,web),daemon=False)
             s.thread.start()
             return {"status":"ok",**s.public()}
@@ -199,10 +139,17 @@ class Accounts:
 
     def summary(self):
         latest={}
+        eligibility={}
         try:
             if self.cfg.checkout:
                 with locked_state(self.cfg.checkout) as (state,_):
                     latest=state.latest
+                    current=time()
+                    for platform in self.enabled:
+                        stopped=state.check(platform,current,self.cfg.limits,manual_login=True)
+                        if stopped:
+                            eligibility[platform]={key:stopped[key] for key in ("status","reason","retry_after_seconds")
+                                                   if key in stopped}
         except (OSError,ValueError):
             pass
         with self.lock:
@@ -213,11 +160,14 @@ class Accounts:
                 profile=collect.login_status(self.cfg,platform) if platform in self.enabled else "not_configured"
                 state=("not_configured" if profile=="not_configured" else "login_in_progress" if s and s.state in ACTIVE
                        else "not_logged_in" if profile=="profile_missing"
-                       else "last_check_verified" if row.get("login_stage")=="verified" or s and s.state=="success"
+                       else "last_check_verified" if row.get("login_stage")=="verified" or s and s.state=="success" and not row.get("reason")
                        else "unverified")
                 result[platform]={"state":state,"last_checked_at":row.get("checked_at"),
-                                  "last_failure":row.get("reason"),"session":s.public() if s else None}
-            return {"accounts":result}
+                                  "last_failure":row.get("reason"),"profile_present":profile not in {"profile_missing","not_configured"},
+                                  "login_hold":eligibility.get(platform),
+                                  "session":s.public() if s else None}
+            return {"accounts":result,"environment":{"platform":sys.platform,
+                     "desktop_window_available":compat.desktop_available(),"web_qr_available":bool(self.enabled)}}
 
     def close(self):
         with self.lock:
@@ -259,7 +209,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control","no-store")
         self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("Referrer-Policy","no-referrer")
-        self.send_header("Content-Security-Policy","default-src 'none'; script-src 'self'; connect-src 'self'; "
+        self.send_header("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
                          "img-src data:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'")
         self.end_headers()
         try:
@@ -277,10 +227,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed():
             return self.send_value(403,{"reason":"local_origin_required"})
         path=urlsplit(self.path)
-        if path.path=="/":
-            return self.send_value(200,HTML,"text/html")
-        if path.path=="/accounts.js":
-            return self.send_value(200,SCRIPT,"text/javascript")
+        if path.path in ASSETS:
+            filename,kind=ASSETS[path.path]
+            value=files("media_watch").joinpath("account_ui",filename).read_text(encoding="utf-8")
+            return self.send_value(200,value,kind)
         if path.path=="/accounts":
             return self.send_value(200,self.server.accounts.summary())
         segments=path.path.split("/")

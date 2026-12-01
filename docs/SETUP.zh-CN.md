@@ -9,7 +9,7 @@
 | Python 包、SQLite、stdio MCP | 已实现并配置 Windows CI | 本机验证 | 已配置 Linux CI |
 | 采集进程与锁 | Win32 共享 / 独占锁、Job Object 管理进程树 | POSIX 文件锁和进程组 | POSIX 文件锁和进程组 |
 | IANA 时区 | 安装包引入 `tzdata` | 系统时区库 | 系统时区库；缺少时补 `tzdata` |
-| 扫码登录 | 需要交互桌面；Session 0 不可用 | 需要用户图形会话 | 需要 X11 / Wayland 用户会话 |
+| 打开登录窗口 | 需要交互桌面 | 需要用户图形会话 | 需要 X11 / Wayland 用户会话 |
 | 登录后自启 | 当前用户计划任务 | LaunchAgent | 用户级 systemd |
 
 Windows 的安装、真实扫码与入库以及「裸 Windows 11 的 30 分钟目标」需要
@@ -19,7 +19,9 @@ Windows 的安装、真实扫码与入库以及「裸 Windows 11 的 30 分钟�
 ## 用发布包安装
 
 托管采集器建议使用 Python 3.11 或 3.12。仅本地索引与 MCP 可使用
-Python 3.10。在已激活的虚拟环境中，从发布源码目录运行
+Python 3.10。Windows 上使用 MediaCrawler 需要安装 Node.js。请以运行
+Media Watch 的 Windows 用户确认 `node --version` 能执行。更新 PATH 后重启进程。
+在已激活的虚拟环境中，从发布源码目录运行
 `python -m pip install .`，或者通过 `python -m pip install <wheel>`
 安装打包好的 wheel。
 
@@ -51,6 +53,8 @@ Python 环境及 Playwright Chromium。使用采集端前请接受 MediaCrawler 
   `checks.sources` 与 MCP 的 `list_collectors.source_readiness` 区分未配置、
   缺少会话、当前暂停以及可尝试但未验证，并分别列出功能。端口显示占用时先查看
   `service status` 或指定另一个端口。
+  Windows 上，`checks.collector_runtime` 会验证采集器能否通过 PyExecJS 运行 Node.js。
+  通过计划任务打开登录窗口时，请选择「只在用户登录时运行」。
 - **登录：**在窗口完成该平台的正常扫码和验证；登录有效时，后续采集复用
   同一个目录。失败按 `reason`、`next_action` 处理，CLI 会报告平台暂停或冷却。
 - **入库探测：**`healthcheck xhs` 默认搜一次「图书馆」确认有结果入库。
@@ -60,8 +64,12 @@ Python 环境及 Playwright Chromium。使用采集端前请接受 MediaCrawler 
   探测受同一套请求预算和间隔约束，首次登录后可能需要等返回的
   `retry_after_seconds`。HTTPX 默认预算为 18，预算耗尽保留可用结果，不自动提上限。
 - **本机扫码页：**运行 `media_watch login-web`，打开
-  `http://127.0.0.1:18893/`。二维码只存内存。如果二维码无法显示或平台需要
-  人工验证，可点「打开窗口」。页面仍需要主机有桌面，勿把这个端口加到反向隧道或代理。
+  `http://127.0.0.1:18893/`。「网页扫码」会在采集机的桌面会话打开登录窗口。
+  账号服务无桌面时，改用无窗口 Chromium。运行服务的账号需要能运行 Chromium
+  并读写登录资料。二维码由平台提供，只存内存。
+  平台要求在登录页完成手动验证时，在采集机的桌面会话里使用「打开窗口」或
+  `media_watch login PLATFORM`，沿用同一采集配置。页面会显示失败原因和剩余等待时间。
+  请保持账号管理端口仅本机可用。
 - **密钥：**`media_watch config set youtube`（也可用 `amap` 或 `reddit`）
   在终端隐藏输入，Windows 用当前用户 DPAPI，Unix 用仅用户可读写的本地文件。
   环境变量优先。`doctor --validate-key youtube` 主动验证单个 API，会消耗正常额度。

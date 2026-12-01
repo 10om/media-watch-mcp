@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.3
+
+- Fix web QR login in services without a graphical desktop. The login window
+  still runs in an interactive session.
+- Preserve Windows variables required by the collector and diagnose a missing
+  Node.js runtime from the collector's own environment.
+- Improve the local accounts page with responsive platform cards, login
+  progress, account actions, and retry delays.
+- Report missing QR images, scan timeouts, manual verification, and
+  unsuccessful session checks separately.
+
 ## 0.9.2
 
 - Use consistent relative filenames in collector diagnostics on Windows and POSIX.
