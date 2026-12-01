@@ -1,0 +1,39 @@
+# Changelog
+
+## 0.9.1
+
+- Added a wheel-only offline demo and generated Hermes and standard MCP client
+  configurations with absolute interpreter and data paths.
+- Reorganized the bilingual documentation around installation, source coverage,
+  operations, and the optional task-based Agent Skill.
+
+## 0.9.0
+
+- Added public web excerpt import with revision history and document-page citations.
+- Added public GitHub release polling and a reusable HN/RSS sample pack.
+- Added on-demand task routes, source-wide index subscriptions, and a bounded
+  discovery view over labeled first-observation windows.
+- Split the bilingual Agent Skill into small task references.
+
+## 0.8.1
+
+- Research using configured sources now includes configured YouTube and Reddit
+  search APIs, even without a MediaCrawler installation. Index-only remains the
+  default; callers can explicitly exclude API search.
+- Added offline source readiness to doctor and MCP, guarded API health probes,
+  and portable stdio client configuration output without credentials.
+- Documented per-platform capability limits, including Reddit token handling
+  and the distinction between Ego observation import and scheduled collection.
+
+## 0.8.0
+
+- Added Windows file leases, subprocess tree cleanup and time zone data.
+- Added managed initialization, offline diagnostics, guarded ingestion probes,
+  verified local login, and per-user MCP autostart.
+- Added a separate local-only QR login page with cancellation and profile logout.
+- Added query provenance, separate publication time and duration fields, and
+  versioned relevance/value labels with human overrides.
+- Added a writable MCP import for visible Ego, browser-use, and Playwright
+  observations. Browser sessions stay in their original browsers.
+- Added bilingual onboarding and deployment guides, source boundaries, and
+  third-party notices.

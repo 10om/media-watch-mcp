@@ -1,0 +1,143 @@
+# Install, verify, and run Media Watch
+
+[简体中文](SETUP.zh-CN.md)
+
+For a first install without a Git checkout, browser, or key, use the [quickstart](QUICKSTART.md).
+
+| Component | Windows 10/11 | macOS | Linux |
+|---|---|---|---|
+| Python package, SQLite, and stdio MCP | Supported code path; Windows CI configured | Tested locally | Linux CI configured |
+| Collector lifecycle and locks | Win32 shared/exclusive locks and a Job Object | POSIX locks and process groups | POSIX locks and process groups |
+| IANA time zones | Installed with the wheel via `tzdata` | System time zone database | System time zone database; install `tzdata` if missing |
+| QR login | Interactive user desktop required; never use Session 0 | Graphical user session required | X11/Wayland user session required |
+| Autostart | Per-user logon task | LaunchAgent | User systemd unit |
+
+Native Windows installation, real social login/ingestion, and the 30-minute
+Windows 11 target require a platform acceptance run. A CI result alone does
+not validate a real login. Always sign in again when you move to another machine or OS;
+browser profiles are not portable.
+
+## Install from this release
+
+Install Python 3.11 or 3.12 for the managed collector. Python 3.10 remains
+supported for local indexing and the MCP server. In an activated virtual
+environment, run `python -m pip install .` from the release checkout, or install
+its wheel with `python -m pip install <wheel>`.
+
+```text
+media_watch init
+media_watch doctor
+media_watch login xhs
+media_watch healthcheck xhs
+media_watch mcp-config
+media_watch service install
+media_watch service status
+```
+
+`init` downloads an integrity-checked, pinned MediaCrawler archive directly from
+its own upstream and installs its dependencies and Playwright Chromium into a
+separate environment. Run it if you accept MediaCrawler's own license. It does
+not bundle that code and does not edit upstream configuration or replace an
+existing custom collector configuration. Use `init --index-only` for an offline
+setup without a collector. On Linux, browsers may require OS libraries:
+follow [Playwright's platform dependency instructions](https://playwright.dev/python/docs/browsers#install-system-dependencies)
+for the collector environment reported by `doctor`.
+
+Managed data is stored in `%LOCALAPPDATA%\media-watch` on Windows,
+`~/Library/Application Support/media-watch` on macOS, or
+`${XDG_DATA_HOME:-~/.local/share}/media-watch` on Linux. Set
+`MEDIA_WATCH_HOME` or pass `--home PATH` before the subcommand to put it on
+another drive. Existing deployments can keep their `--db` and
+`--collector-config`; they do not need to migrate their database. A bare
+`serve` still uses an existing legacy `.state/media.sqlite3` in the working
+directory when present. Do not commit your data directory or browser profiles.
+
+- **Doctor:** Checks setup without touching any social platform by default.
+  A Chromium smoke test opens a blank page. `checks.sources` and the MCP
+  `list_collectors.source_readiness` distinguish missing setup, missing
+  profiles, local pauses, and eligibility that still needs verification.
+  An occupied port may be your
+  existing listener; use `service status` or choose a different port.
+- **Login:** Finish normal sign-in in the Playwright window. The session is
+  reused on later collections while the platform accepts it. If the login or
+  browser fails, follow `reason` and `next_action`. When there is an active
+  refusal, cooldown, or request limit the CLI returns it.
+- **Health check:** `healthcheck xhs` runs one guarded search for “图书馆”
+  and checks for an indexed sample. `healthcheck youtube` and
+  `healthcheck reddit` check API ingestion; `healthcheck amap` verifies a
+  place lookup only. Pass `--query` for another phrase or `--offline` for
+  local checks only. A successful response with no sample is `unverified_empty`.
+  The live probe has the same budget and
+  minimum interval as normal searches: honor any `retry_after_seconds` from
+  a preceding login. A probe cannot establish full-site coverage. The default
+  HTTPX budget is 18; a budget-limited run remains a partial result and the
+  product does not automatically raise the cap.
+- **Local accounts page:** Run `media_watch login-web` and open
+  `http://127.0.0.1:18893/`. The local browser may display a QR from the
+  existing platform login flow. Use **Open window** for platforms whose QR
+  cannot be shown or that request further interaction. The control server is
+  separate from MCP. QR images are memory only. It still requires an active
+  desktop; keep it out of SSH forwards and reverse proxies.
+- **Keys:** `media_watch config set youtube` (or `amap`, `reddit`) asks
+  for keys without putting them in shell history. It stores them locally
+  (Windows DPAPI under the current user; on Unix an owner-only local file).
+  Environment variables take precedence. `doctor --validate-key youtube`
+  actively tests one provider, using the normal API budget. Restart the
+  MCP when you change keys. Use `config remove PROVIDER` to remove them.
+- **Agent setup:** `media_watch mcp-config` prints common stdio client JSON
+  with absolute executable, data and database paths. Use `--collector-config`
+  to pin a custom collector file. The output contains no secrets. For API-only
+  installations, start with `init --index-only`.
+- **Live research:** `start_research` uses only the index by default. Choose
+  relevant platforms and `api_search_sources`, or use
+  `use_configured_sources=true` for configured MediaCrawler, Reddit feeds, and
+  YouTube/Reddit search APIs. Set `api_search_sources=[]` to exclude API search.
+- **Query/export:** `media_watch query "望京" --limit 10` emits JSON from
+  the local index without making requests.
+- **Service:** Installs a per-user read-only Streamable HTTP MCP endpoint at
+  `http://127.0.0.1:8000/mcp`. Set `--port` consistently and verify the
+  listener separately from registration. The service rotates its local log.
+  Saved research monitors run under the local HTTP or stdio server or
+  `research-worker [CONFIG]`; HTTP clients cannot trigger new collection.
+  The public-source poller, account page and SSH tunnel are separate processes.
+
+## Using a browser you are already signed into
+
+Give the agent access to both Ego and the local writable MCP. The agent can
+read pages visible in Ego using its existing login session, then call
+`import_browser_observations` with `browser="ego"`, a platform such as
+`xhs`, and the direct page URL plus visible excerpts. Search the result via
+`sources=["ego-xhs"]`. No MediaCrawler login is needed for that import.
+Use this for selected observations. The import does not launch Ego, share
+cookies with MediaCrawler, or schedule browser collection. Avoid collecting
+from a source that has denied access or is cooling down.
+
+## Remote MCP: loopback tunnel
+
+Expose the read-only MCP endpoint privately. Example, run on the machine
+hosting Media Watch:
+
+```bash
+ssh -N -o ExitOnForwardFailure=yes -R 127.0.0.1:18892:127.0.0.1:8000 operator@relay.example
+```
+
+The peer can use `http://127.0.0.1:18892/mcp` **on the relay**. If a proxy
+fronts it, require authentication and TLS and pass the expected local Host
+header. For example, in a protected nginx location:
+
+```nginx
+location /mcp {
+    auth_basic "Media Watch";
+    auth_basic_user_file /etc/nginx/media-watch.htpasswd;
+    proxy_pass http://127.0.0.1:18892;
+    proxy_http_version 1.1;
+    proxy_set_header Host 127.0.0.1:8000;
+    proxy_buffering off;
+    proxy_read_timeout 120s;
+}
+```
+
+A 421 usually means the incoming Host differs from the local MCP listener's
+expected host and port. Fix the proxy Host; keep DNS rebinding and origin
+checks on. Public proxies and tunneling of the login control page are outside
+this setup.

@@ -1,0 +1,12 @@
+{
+  "origin":"operator",
+  "query":"离线转写定价",
+  "observations":[
+    {
+      "url":"https://example.org/offline-transcription/pricing",
+      "kind":"product",
+      "title":"离线转写定价（演示，非真实报价）",
+      "excerpt":"本地转写版本按设备授权，演示标价 199 元一次性买断。"
+    }
+  ]
+}

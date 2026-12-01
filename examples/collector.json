@@ -1,0 +1,42 @@
+{
+  "checkout": "/absolute/path/to/MediaCrawler-main",
+  "python": "/absolute/path/to/MediaCrawler-main/.venv/bin/python",
+  "deadline_seconds": 100,
+  "live_search_platforms": ["bili", "xhs", "dy", "ks", "wb", "tieba", "zhihu"],
+  "reddit_communities": [],
+  "detail_platforms": ["bili", "xhs", "dy", "ks", "wb", "tieba", "zhihu"],
+  "media": {
+    "retain": true,
+    "kinds": ["audio"],
+    "per_item_max_bytes": 31457280,
+    "per_item_max_seconds": 1800,
+    "vault_cap_bytes": 268435456
+  },
+  "limits": {
+    "failure_cooldown_seconds": 900
+  },
+  "targets": {
+    "bili_creator": {
+      "platform": "bili",
+      "mode": "creator",
+      "selector": "REPLACE_WITH_BILIBILI_UID",
+      "posts": 5
+    },
+    "xhs_battery": {
+      "platform": "xhs",
+      "mode": "search",
+      "selector": "固态电池 试产",
+      "posts": 20,
+      "latest": true
+    },
+    "dy_post": {
+      "platform": "dy",
+      "mode": "detail",
+      "selector": "REPLACE_WITH_DOUYIN_VIDEO_ID",
+      "posts": 1,
+      "comments": 5,
+      "replies": true,
+      "media": false
+    }
+  }
+}

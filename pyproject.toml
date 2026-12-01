@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "media-watch-mcp"
+version = "0.9.1"
+description = "A local-first MCP server for evidence-aware research and monitoring across configured media sources"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "10om and Media Watch contributors" }]
+dependencies = [
+  "mcp>=1.27,<2",
+  "anyio>=4.5,<5",
+  "pydantic>=2.11,<3",
+  "uvicorn>=0.31,<1",
+  'tzdata>=2025.2; sys_platform == "win32"',
+]
+
+[project.scripts]
+media-watch = "media_watch.__main__:main"
+media_watch = "media_watch.__main__:main"
+
+[project.urls]
+Repository = "https://github.com/10om/media-watch-mcp"
+Documentation = "https://github.com/10om/media-watch-mcp/tree/main/docs"
+Issues = "https://github.com/10om/media-watch-mcp/issues"
+
+[tool.setuptools.packages.find]
+include = ["media_watch*"]

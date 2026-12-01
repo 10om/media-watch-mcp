@@ -1,0 +1,45 @@
+{
+  "source": "demo",
+  "items": [
+    {
+      "id": "apartment-1",
+      "title": "周末看房",
+      "url": "https://example.org/apartment-1",
+      "author_id": "housing-channel",
+      "author_name": "示例博主",
+      "published_at": "2026-11-26T09:00:00+08:00",
+      "sections": {
+        "body": [
+          { "id": "p1", "origin": "source", "text": "本次拍的是望京附近的独立一居，入口在小区东门。" },
+          { "id": "p2", "origin": "source", "text": "看房时另确认电费按单独电表计算。" }
+        ],
+        "attachments": [
+          { "id": "img-1", "origin": "source", "text": "价目表", "image_number": 1, "value": {"kind": "image"} },
+          { "id": "video-1", "origin": "source", "text": "看房视频", "value": {"kind": "video", "duration_ms": 80000} }
+        ],
+        "image_text": [
+          { "id": "ocr-1", "origin": "ocr", "text": "月租 5800 元", "asset_id": "img-1", "image_number": 1 }
+        ],
+        "visual": [
+          { "id": "frame-1", "origin": "vision", "text": "窗外可见道路及人行道", "asset_id": "video-1", "start_ms": 72000 }
+        ],
+        "comments": [
+          { "id": "c1", "origin": "source", "text": "图上的月租和口播为什么不一样？" },
+          { "id": "c2", "origin": "source", "text": "更正：5500 是年签价格，5800 是季签价格。", "parent_id": "c1", "author": "示例博主", "is_creator": true }
+        ],
+        "platform_fields": [
+          { "id": "price.period", "origin": "source", "text": "计价周期：月", "field_name": "price_period", "value": "month" }
+        ]
+      },
+      "coverage": {
+        "body": { "state": "complete" },
+        "attachments": { "state": "complete" },
+        "transcript": { "state": "pending", "reason": "import caption sidecar to finish" },
+        "image_text": { "state": "complete" },
+        "visual": { "state": "sampled", "reason": "one sampled frame", "ranges_ms": [[72000,72000]] },
+        "comments": { "state": "sampled", "selection": "top", "platform_reported_count": 300, "reason": "demo sample" },
+        "platform_fields": { "state": "complete" }
+      }
+    }
+  ]
+}

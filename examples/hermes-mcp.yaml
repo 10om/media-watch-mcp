@@ -1,0 +1,7 @@
+# Generate real paths with: media_watch mcp-config --client hermes
+# Merge only this entry into an existing mcp_servers mapping.
+mcp_servers:
+  media_watch:
+    command: "/absolute/path/to/python"
+    args: ["-E", "-m", "media_watch", "--home", "/absolute/path/to/data", "serve"]
+    timeout: 160

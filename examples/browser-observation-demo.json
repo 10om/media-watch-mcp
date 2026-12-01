@@ -1,0 +1,27 @@
+{
+  "source": "demo-browser",
+  "items": [
+    {
+      "id": "sample-notification-queue",
+      "title": "Python notification queue：重复通知复盘（演示）",
+      "url": "https://example.org/notes/sample-notification-queue",
+      "published_at": "2026-11-27T10:00:00+08:00",
+      "sections": {
+        "body": [
+          {"id": "post-excerpt", "text": "演示原帖：通知在 worker 重启后重复发送；用同一个幂等键处理重试。", "origin": "source"}
+        ],
+        "comments": [
+          {"id": "reply-1", "text": "演示评论：还要验证任务写入成功但发送未确认的情形。", "origin": "source", "url": "https://example.org/notes/sample-notification-queue#reply-1"}
+        ],
+        "platform_fields": [
+          {"id": "capture-mode", "text": "浏览器页面可见样本（虚构演示）", "origin": "source", "field_name": "capture_mode", "value": "browser_visible_fixture"}
+        ]
+      },
+      "coverage": {
+        "body": {"state": "sampled", "reason": "演示：仅保存页面可见的原帖节选"},
+        "comments": {"state": "sampled", "reason": "演示：仅保存一条可见评论，不代表全部讨论"},
+        "platform_fields": {"state": "sampled", "reason": "浏览器观察方式"}
+      }
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "targets": [
+    { "source": "demo", "kind": "json", "file": "demo.json", "interval_seconds": 60 }
+  ]
+}

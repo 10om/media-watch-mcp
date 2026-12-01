@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Fictional Reddit demo for Media Watch</title>
+  <entry>
+    <title>Offline demo: comparing Python notification queues</title>
+    <id>t3_fikdemo</id>
+    <link href="https://www.reddit.com/r/Python/comments/fikdemo/fictional_demo/"/>
+    <author><name>fictional-demo-author</name><uri>https://www.reddit.com/user/fictional-demo-author</uri></author>
+    <published>2026-11-26T00:00:00Z</published>
+    <content type="html">&lt;p&gt;Fictional demo: I tested a Python notification queue locally. Batching cut duplicate notifications, but added delay.&lt;/p&gt;</content>
+  </entry>
+</feed>
