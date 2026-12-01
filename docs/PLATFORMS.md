@@ -22,6 +22,20 @@ Capabilities describe adapter behavior in this release; actual access depends on
 | Agent-Reach result | Import selected schema-v1 result envelopes already produced elsewhere | Text, links, image references, sampled comments | Compatibility import only. Does not launch Agent-Reach or share browser/account budgets. |
 | browser-use / Ego / Playwright | Optional agent-controlled manual page reading | Only what the page visibly exposes and the agent records | Not an adapter, scheduler, or shared-budget collector. Stop on refusal, verification, or rate limits; do not use to bypass a paused adapter. |
 
+## Additional source coverage
+
+| Area | Available routes | Dedicated connectors pending |
+|---|---|---|
+| Overseas communities and creators | Import observed X posts and comments in Ego. Import excerpts from accessible public pages. | Native search or monitoring for Telegram, Discord, LinkedIn, Facebook, Instagram, Threads, TikTok, Bluesky, Mastodon and Lemon8. |
+| Technology and startups | Poll releases from selected public GitHub repositories and the Hacker News front-page RSS feed. | GitHub repository and issue search, HN archive search, Product Hunt, V2EX, SegmentFault, Juejin, DEV, Lobsters, Indie Hackers, Starter Story and YC. |
+| Media, independent authors and podcasts | Subscribe to available RSS/Atom feeds. Import observed excerpts from public WeChat articles. | Dedicated search for Google News, Toutiao, Douban, Xueqiu, finance and tech news outlets, Substack or Medium. WeChat account tracking is pending. |
+| Local businesses, products and reviews | Find places with AMap. Import observed excerpts from accessible product and review pages. | Xianyu, Dianping, Meituan, ecommerce sites, complaint sites, app stores and review sites such as G2. |
+| Jobs and hiring | Import observed excerpts from accessible job listings. | BOSS, Zhaopin, 51job, Liepin, LinkedIn Jobs, Indeed, Glassdoor and Maimai. |
+
+Government sites, announcements and procurement sources are out of scope.
+Feed coverage depends on the publisher. Call `get_capabilities()` to identify
+the tools and configuration visible to the current connection.
+
 ## Evidence sections
 
 The index can hold title, body, transcript/captions, image text, visual observations, comments, danmaku, and platform fields as separate evidence sections. A section only exists when an enabled adapter, imported file, or explicit local media task produced it. A title or cover is not evidence of spoken content. OCR and visual description are observations, not a substitute for opening the original media.

@@ -111,16 +111,65 @@ directory when present. Do not commit your data directory or browser profiles.
   `research-worker [CONFIG]`; HTTP clients cannot trigger new collection.
   The public-source poller, account page and SSH tunnel are separate processes.
 
+## Checking which tools Hermes can use
+
+Run `media_watch login-web` and visit
+`http://127.0.0.1:18893/#source-capabilities`. The account panel handles
+MediaCrawler sign-ins. Sources and capabilities shows official API
+configuration, feed polling and evidence imports.
+
+Generate a local stdio entry on the Media Watch host. Use absolute paths
+for the existing index and collector configuration. The collector option
+is optional for API, feed and import workflows.
+
+```text
+media_watch --db PATH mcp-config --client hermes --collector-config CONFIG
+```
+
+Merge the generated entry into Hermes and restart the session. Ask Hermes
+to call `get_capabilities()`. Its `tool_names` matches the server's MCP
+`tools/list` for this connection. `available_source_tools` gives the source
+tools exposed in that mode. Check the tools Hermes loaded as well if the
+client filters tools. Use `media_watch healthcheck PROVIDER` to validate a
+configured API and `media_watch poll CONFIG` to run the separate feed poller.
+
 ## Using a browser you are already signed into
 
-Give the agent access to both Ego and the local writable MCP. The agent can
-read pages visible in Ego using its existing login session, then call
-`import_browser_observations` with `browser="ego"`, a platform such as
-`xhs`, and the direct page URL plus visible excerpts. Search the result via
-`sources=["ego-xhs"]`. No MediaCrawler login is needed for that import.
-Use this for selected observations. The import does not launch Ego, share
-cookies with MediaCrawler, or schedule browser collection. Avoid collecting
-from a source that has denied access or is cooling down.
+Give the agent access to the Ego tool and a local writable stdio MCP.
+The agent opens the original page in Ego's desktop session, reads the
+visible content, and passes the observed excerpt to MCP. A Hermes host in
+WSL or on another machine needs an execution path to the desktop Ego
+session in addition to the Media Watch connection.
+
+For an X post, call `import_browser_observations` with
+`{"browser":"ego","platform":"x","observations":[{"url":"https://x.com/demo/status/123","body":"An observed quotation"}]}`.
+Replace the demo URL and text with the original link and observed quotation.
+Optional fields include `query`, `published_at` when visible, and
+`comments` containing `{"text":"…","url":"…"}`. The comment URL is optional.
+
+For a public web page such as a WeChat article, call `import_web_observations`
+with `{"origin":"ego","observations":[{"url":"https://example.org/ferry","kind":"article","title":"Page title","excerpt":"An observed quotation"}]}`.
+Search by `sources=["ego-x"]` or `sources=["open-web"]` respectively. Pass
+the match's `item_ref` and `snapshot_ref` to `get_evidence(section="body")`
+or `get_evidence(section="comments")` and cite the original URL. The
+coverage of imported excerpts is `sampled`.
+
+To inspect a page with the Ego CLI, replace the example address with the
+original public page. Use the snapshot to locate the content to import.
+
+```bash
+ego-browser nodejs <<'EOF'
+const task = await taskSpace("Read original source");
+const page = task.page("p1");
+await page.goto("https://example.org/");
+console.log(await page.snapshot());
+EOF
+```
+
+Ego and MediaCrawler keep independent login sessions. Browser imports
+are one-time observations. Scheduled collection uses the supported native
+or feed sources. Stop the lane on upstream refusal, verification or rate
+limits. HTTP clients can read the imported index. Import through local stdio.
 
 ## Remote MCP: loopback tunnel
 

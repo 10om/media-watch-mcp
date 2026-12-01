@@ -6,12 +6,13 @@ import json
 from pathlib import Path
 import secrets
 import shutil
+import sqlite3
 from threading import Event, Lock, Thread
 from time import monotonic, time
 from urllib.parse import parse_qs, urlsplit
 import sys
 
-from . import collect, platform_compat as compat
+from . import capabilities, collect, platform_compat as compat
 from .guard import locked_state, run_locks
 from .onboarding import classify
 from .store import now
@@ -50,7 +51,8 @@ class Session:
 class Accounts:
     def __init__(self,store,cfg):
         self.store,self.cfg=store,cfg
-        self.enabled=set(cfg.live_search_platforms)|set(cfg.detail_platforms)|{t.platform for t in cfg.targets.values()}
+        self.enabled=(set(cfg.live_search_platforms)|set(cfg.detail_platforms)|
+                      {t.platform for t in cfg.targets.values()}) if cfg else set()
         self.lock=Lock()
         self.sessions={}
         self.closed=False
@@ -148,7 +150,7 @@ class Accounts:
         latest={}
         eligibility={}
         try:
-            if self.cfg.checkout:
+            if self.cfg and self.cfg.checkout:
                 with locked_state(self.cfg.checkout) as (state,_):
                     latest=state.latest
                     current=time()
@@ -241,6 +243,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_value(200,value,kind)
         if path.path=="/accounts":
             return self.send_value(200,self.server.accounts.summary())
+        if path.path=="/capabilities":
+            accounts=self.server.accounts
+            try:
+                result=capabilities.catalog(accounts.store,accounts.cfg)
+            except (OSError, sqlite3.Error):
+                return self.send_value(503,{"reason":"local_state_unavailable"})
+            return self.send_value(200,result)
         segments=path.path.split("/")
         if len(segments)==5 and segments[1]=="accounts" and segments[3:]==["login","status"]:
             sid=parse_qs(path.query).get("session_id",[""])[0]

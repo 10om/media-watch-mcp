@@ -22,6 +22,19 @@
 | Agent-Reach 结果 | 导入其他地方已生成的部分 schema v1 结果 | 文本、链接、图片引用和采样评论 | 仅兼容导入；不启动 Agent-Reach，也不共享浏览器/账号预算。 |
 | browser-use / Ego / Playwright | 调用 Agent 可选执行的页面阅读 | 页面可见内容以及 Agent 实际记录的字段 | 不是适配器、调度器或共享预算采集器。遇拒绝、验证或限流即停止；不得用于绕过暂停中的适配器。 |
 
+## 扩展来源的接入范围
+
+| 场景 | 可以使用的入口 | 尚缺专用适配器 |
+|---|---|---|
+| 海外社群和创作者 | X 可导入 Ego 读到的帖子和可见评论。可公开访问的页面可导入摘录。 | Telegram、Discord、LinkedIn、Facebook、Instagram、Threads、TikTok、Bluesky、Mastodon、Lemon8 的原生搜索或持续采集。 |
+| 技术、创业和产品 | GitHub 轮询指定公开仓库的 Releases，Hacker News 轮询首页 RSS。 | GitHub 仓库或 Issues 搜索、HN 历史搜索、Product Hunt、V2EX、思否、掘金、DEV、Lobsters、Indie Hackers、Starter Story、YC。 |
+| 新闻、专业作者与播客 | 有公开 RSS/Atom 的媒体、博客、Newsletter、播客可配置订阅。微信公众号支持已读公开文章摘录。 | Google News、今日头条、豆瓣、雪球、财联社、36氪、虎嗅、钛媒体、Substack、Medium 的专用搜索，以及公众号账号跟踪。 |
+| 本地生活、商品和评价 | 高德查地点。公开商品或评价页面可按观察到的原文导入。 | 大众点评、美团、闲鱼、电商、投诉平台、应用商店及 G2 等评价网站的原生搜索和监控。 |
+| 招聘和人才 | Agent 可导入可访问的公开岗位页。 | BOSS 直聘、智联、前程无忧、猎聘、LinkedIn Jobs、Indeed、Glassdoor、脉脉的专用采集。 |
+
+政府站点、公告与采购来源不在产品范围内。网页摘录是一次样本，订阅的覆盖范围取决于 Feed。
+连接上的实际工具和配置状态见 `get_capabilities()`。
+
 ## 证据分区
 
 索引可将标题、正文、转写/字幕、图片文字、视觉观察、评论、弹幕和平台字段分别保存。只有启用的适配器、导入文件或明确的本地媒体任务实际生成相应数据时，该分区才存在。标题或封面不能证明视频口播；OCR 和视觉描述是观察记录，不能替代原始媒体。

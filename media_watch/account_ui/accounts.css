@@ -136,3 +136,18 @@ dialog p { margin-top: 8px; color: var(--muted); }
   .connection { max-width: 100px; }
   h1 { font-size: 1.65rem; }
 }
+
+.section-link { color: var(--pine-deep); font-size: .875rem; font-weight: 650; text-underline-offset: .2em; }
+.capability-section { background: var(--paper); margin: 24px 0 36px; padding-bottom: 18px; scroll-margin-top: 16px; }
+#capability-status { margin: 0 20px 14px; }
+.capability-grid { padding-inline: 20px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); gap: 16px; }
+.capability-grid section { min-width: 0; border: 1px solid var(--line); border-radius: 9px; padding: 14px; }
+.capability-grid h3 { font-size: .9375rem; }
+.capability-grid ul, .capability-access ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.capability-grid li, .capability-access li { padding-block: 8px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.capability-grid li p { color: var(--muted); font-size: .8125rem; }
+.capability-grid li code, .capability-grid small { display: block; }
+.capability-grid small { color: var(--pine); margin-top: .25rem; }
+.capability-access { margin: 12px 20px 0; }
+.capability-access summary { padding: 10px 0; color: var(--pine-deep); font-weight: 650; }
+@media (max-width: 460px) { .top-inner { gap: 4px; flex-wrap: wrap; } }

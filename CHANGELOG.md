@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.5
+
+- Show API providers, feed sources and evidence imports on the bilingual account page.
+- Add `get_capabilities` to report the current MCP connection's tools and offline source readiness.
+- Document how Hermes can use Ego to read a page and store attributable excerpts through stdio.
+
 ## 0.9.4
 
 - Add a bilingual, read-only index console and CLI tag backfill.

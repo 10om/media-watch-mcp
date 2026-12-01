@@ -15,6 +15,35 @@ KEYS = {
 }
 API_SEARCH = ("youtube", "reddit")
 MC_MEDIA = {"bili", "xhs", "dy", "ks", "wb"}
+AUTHENTICATED_TOOLS = frozenset({"queue_collect", "search_amap_places"})
+
+SOURCE_CATALOG = {
+    "api": ("youtube", "reddit", "amap"),
+    "subscription": ("reddit_atom", "youtube_rss", "github_releases", "hacker_news_rss", "rss_atom"),
+    "browser": ("x", "wechat", "open_web", "agent_reach", "local_json"),
+}
+
+SOURCE_TOOLS = {
+    "youtube": ("search_youtube", "fetch_youtube_comments", "create_topic_monitor", "create_thread_monitor"),
+    "reddit": ("search_reddit_site", "create_topic_monitor"),
+    "amap": ("search_amap_places",),
+    "reddit_atom": ("create_reddit_monitor",),
+    "x": ("import_browser_observations",),
+    "wechat": ("import_web_observations",),
+    "open_web": ("import_web_observations",),
+    "agent_reach": ("import_agent_reach_result",),
+}
+
+BROWSER_ROUTES = {
+    "platform_tool": "import_browser_observations",
+    "public_web_tool": "import_web_observations",
+    "platform_arguments": {"browser": "ego", "platform": "x"},
+    "public_web_arguments": {"origin": "ego"},
+    "indexed_source_example": "ego-x",
+    "public_web_indexed_source": "open-web",
+    "external_browser_required": True,
+    "automated_monitor": False,
+}
 
 
 def configured(provider):
@@ -59,12 +88,14 @@ def _provider(store, provider):
             "credentials":"present_unverified", "capabilities":flags}
 
 
-def inventory(store, cfg=None, *, read_only=False):
+def inventory(store, cfg=None, *, read_only=False, mode=None):
     from .browser_observation import HOSTS
     enabled = (set(cfg.live_search_platforms) | set(cfg.detail_platforms) |
                {target.platform for target in cfg.targets.values()}) if cfg else set()
     checkout = bool(cfg and cfg.checkout and (Path(cfg.checkout)/"main.py").is_file()
                     and cfg.python and Path(cfg.python).is_file())
+    mode = mode or ("read_only" if read_only else "local_writable")
+    writable = mode == "local_writable"
     guards = collector_health(cfg.checkout,cfg.limits,time.time(),enabled) if enabled and checkout else {}
     mc = {}
     for platform in PROFILES:
@@ -111,15 +142,37 @@ def inventory(store, cfg=None, *, read_only=False):
     # Configuration selects a source. The actual connector must still enforce live
     # eligibility and retain pause/rate-limit diagnostics in research results.
     return {"scope":"offline_connector_inventory","network_requests":0,
-            "tool_mode":"read_only" if read_only else "local_writable",
-            "monitor_execution":"runs_saved_research_jobs_only" if read_only else "while_stdio_server_is_running",
+            "tool_mode":mode,
+            "monitor_execution":"while_stdio_server_is_running" if writable else (
+                "runs_saved_research_jobs_only" if mode=="read_only" else "runs_saved_research_jobs_and_http_queue"),
             "collectors":mc,"official_apis":apis,
             "reddit_atom":{"status":"configured_unverified" if cfg and cfg.reddit_communities else "not_configured",
                            "capabilities":{"community_monitor":True,"sitewide_search":False},
                            "communities":list(cfg.reddit_communities) if cfg else []},
-            "browser_observations":{"status":"import_available" if not read_only else "import_requires_writable_mcp",
+            "browser_observations":{"status":"import_available" if writable else "import_requires_writable_mcp",
                                     "requires_agent_browser":True,"scheduled_collection":False,
-                                    "accepted_platforms":sorted(HOSTS)},
+                                    "accepted_platforms":sorted(HOSTS), **BROWSER_ROUTES},
             "local_media":{"ffmpeg":bool(shutil.which("ffmpeg")),"ffprobe":bool(shutil.which("ffprobe")),
                            "whisper_configured":bool(cfg and cfg.speech and
                               all(Path(path).is_file() for path in cfg.speech.values()))}}
+
+
+def catalog(store, cfg=None, *, mode=None):
+    from . import __version__
+    with store.connect() as db:
+        schedules = {row["source"] for row in db.execute("SELECT source FROM schedules")}
+        release_sources = [row["source"] for row in db.execute(
+            "SELECT source FROM sources WHERE source_kind='release_feed' ORDER BY source") if row["source"] in schedules]
+    return {"status":"ok", "version":__version__, "source_catalog":SOURCE_CATALOG,
+            "source_tools":SOURCE_TOOLS,
+            "readiness":inventory(store, cfg, mode=mode),
+            "poller":{"execution":"separate_local_cli", "command":"media_watch poll CONFIG",
+                      "schedules_registered":len(schedules), "release_sources_registered":release_sources,
+                      "hacker_news_example_registered":"hacker-news" in schedules,
+                      "process_running":"unknown"},
+            "access_modes":{
+                "local_writable":{"transport":"stdio", "browser_import":True},
+                "read_only":{"transport":"streamable-http", "browser_import":False},
+                "authenticated_queue":{"transport":"streamable-http", "browser_import":False,
+                                       "additional_tools":sorted(AUTHENTICATED_TOOLS)},
+            }}

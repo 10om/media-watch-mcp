@@ -289,7 +289,7 @@ def main():
             return output(configure(layout,args.provider,args.action))
         if args.command=="mcp-config":
             return output(setup.mcp_config(layout,args.db,args.collector_config,client=args.client))
-        if args.command in {"serve","service","research-worker","doctor","healthcheck"}:
+        if args.command in {"serve","service","research-worker","doctor","healthcheck","login-web"}:
             from .credentials import inject
             try:
                 inject(layout)
@@ -346,7 +346,7 @@ def main():
             return output(setup.classify(login(store,cfg,args.platform)))
         elif args.command=="login-web":
             from .accounts import serve
-            serve(store,setup.load_config(layout,args.collector_config),args.port)
+            serve(store,setup.load_config(layout,args.collector_config,required=bool(args.collector_config)),args.port)
         elif args.command=="service":
             from .service import run
             run(store,setup.load_config(layout,args.collector_config,required=bool(args.collector_config)),

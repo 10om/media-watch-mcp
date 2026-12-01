@@ -87,14 +87,74 @@ Python 环境及 Playwright Chromium。使用采集端前请接受 MediaCrawler 
   写操作由 stdio MCP 提供；已注册的研究监控可由运行中的本机 HTTP 服务、stdio
   或 `research-worker [CONFIG]` 执行。公开源 poller、扫码页和 SSH 隧道是独立进程。
 
+## 核对 Hermes 能用哪些工具
+
+在运行 Media Watch 的环境下启动 `media_watch login-web`，访问
+`http://127.0.0.1:18893/#source-capabilities`。上面七个账号属于 MediaCrawler。
+「来源与能力」还显示官方 API 的配置状态、Feed 轮询和浏览器证据导入。
+
+想让 Hermes 使用完整工具集，在装有 Media Watch 的机器上生成本地 stdio 配置。
+`PATH` 用现有数据库的绝对路径，`CONFIG` 用现有采集配置的绝对路径。
+只使用 API、订阅和导入时可省略 `--collector-config CONFIG`。
+
+```text
+media_watch --db PATH mcp-config --client hermes --collector-config CONFIG
+```
+
+将输出合并进 Hermes 的配置并重启会话。让 Hermes 调用 `get_capabilities()`。
+`tool_names` 与这条连接的 MCP `tools/list` 一致，`available_source_tools`
+列出各来源在这条连接上可调用的工具。若 Hermes 自己有工具过滤，还需在 Hermes
+中核对它加载的工具列表。API 凭据已配置只表示本机找得到凭据，可用
+`media_watch healthcheck youtube`、`healthcheck reddit` 或 `healthcheck amap`
+验证已配置来源。Feed 轮询进程单独运行 `media_watch poll CONFIG`。
+
 ## 复用已经登录的 Ego
 
-在 Agent 里同时配置 Ego 和本地可写 MCP。Agent 用 Ego 读取已登录会话里正常
-可见的页面，然后用 `import_browser_observations` 提交 `browser="ego"`、
-平台代号（比如 `xhs`）、原帖直链和实际读到的摘录。之后按
-`sources=["ego-xhs"]` 检索。这条路径不需要再登录 MediaCrawler。
-MCP 不启动 Ego、不交换 Cookie，也不替 Agent 定时浏览。平台暂停或拒绝访问时，
-应记录缺口；不能切换浏览器继续请求。
+Hermes 需要能实际调用 Ego 浏览器工具，并连接到本地可写 MCP。Ego 在它自己的
+桌面会话打开正常页面，复用该会话的登录状态。MCP 仅接收所观察到的证据字段。
+Windows 上的 Hermes 若运行在 WSL 或独立服务器，须另外提供宿主到 Windows
+Ego 的执行能力。stdio 配置本身只连接 Media Watch。
+
+1. Agent 调用 `get_capabilities()`，确认可写连接和导入工具，然后用 Ego 打开
+   结果里的原始帖子或文章。以页面快照确认正文和可选评论，只记录页面明确给出的时间。
+2. 对 X 原帖调用 `import_browser_observations`，参数如下。样例链接和内容为演示值，
+   实际调用换成读到的直接链接及原文。每批最多 10 篇，每篇最多 20 条可见评论；
+   评论没有可见直链时可省略评论 URL。
+
+   ```json
+   {
+     "browser": "ego",
+     "platform": "x",
+     "query": "周末渡轮",
+     "observations": [{
+       "url": "https://x.com/demo/status/123",
+       "body": "演示：周日渡轮改为每三十分钟一班。",
+       "comments": [{"text": "演示评论：我想确认最后一班的时间。"}]
+     }]
+   }
+   ```
+
+3. 公众号和其他公开网页走 `import_web_observations`。提交
+   `{"origin":"ego","observations":[{"url":"https://example.org/ferry","kind":"article","title":"演示文章","excerpt":"页面可见的原文摘录"}]}`。
+   用 `search(query=…, sources=["ego-x"])` 或 `sources=["open-web"]` 回查，再将
+   `item_ref`、`snapshot_ref` 交给 `get_evidence(section="body")` 核对原文。
+   评论用 `section="comments"`。浏览器样本的覆盖状态是 `sampled`。
+
+如果 Agent 用 Ego CLI，下面是读取页面结构的最小示例。把地址改为已找到的公开
+原帖或文章。根据快照定位正文和回复，再按上面的字段提交。
+
+```bash
+ego-browser nodejs <<'EOF'
+const task = await taskSpace("Read original source");
+const page = task.page("p1");
+await page.goto("https://example.org/");
+console.log(await page.snapshot());
+EOF
+```
+
+Ego 和 MediaCrawler 各自保管登录会话。Ego 导入是一次性的可见页面采样，自动监控
+使用[平台矩阵](PLATFORMS.zh-CN.md)中对应的原生接口或 Feed。遇上游验证、访问拒绝或限流时停止该来源。
+默认及 Bearer HTTP 均可读取本机导入的索引；导入动作在本机 stdio 完成。
 
 ## 远端只读接入
 

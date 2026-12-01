@@ -53,6 +53,10 @@ async def exercise(store, ident, port, duration):
             await b.initialize()
             from media_watch.server import READ_ONLY_TOOLS
             assert {t.name for t in (await a.list_tools()).tools}==READ_ONLY_TOOLS
+            catalog=(await a.call_tool("get_capabilities",{})).structuredContent
+            assert set(catalog["tool_names"])==READ_ONLY_TOOLS
+            assert catalog["readiness"]["tool_mode"]=="read_only"
+            assert catalog["available_source_tools"]["x"]==catalog["available_source_tools"]["open_web"]==[]
             denied=await a.call_tool("start_research",{"plan":{"question":"blocked"}})
             assert denied.isError
             routes=await a.call_tool("get_source_routes",{"task":"search"})

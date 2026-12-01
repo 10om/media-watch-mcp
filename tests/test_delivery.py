@@ -37,6 +37,26 @@ class Delivery(unittest.TestCase):
         return subprocess.run([sys.executable,"-m","media_watch","--db",str(self.db),*map(str,args)],
                               cwd=ROOT,check=True,capture_output=True,text=True).stdout
 
+    def test_capabilities_match_stdio_tools_and_only_report_credential_presence(self):
+        async def exercise():
+            params=StdioServerParameters(command=sys.executable,cwd=ROOT,env={
+                "MEDIA_WATCH_YOUTUBE_API_KEY":"fixture-key-do-not-report",
+            },args=["-E","-m","media_watch","--home",self.temp.name,"--db",str(self.db),"serve"])
+            async with stdio_client(params) as (r,w), ClientSession(r,w) as client:
+                handshake=await client.initialize()
+                names={tool.name for tool in (await client.list_tools()).tools}
+                result=await client.call_tool("get_capabilities",{})
+                self.assertFalse(result.isError,str(result))
+                catalog=result.structuredContent
+                self.assertEqual(catalog["version"],handshake.serverInfo.version)
+                self.assertEqual(set(catalog["tool_names"]),names)
+                self.assertTrue({"start_research","create_creator_monitor","extract_media_audio",
+                                 "import_browser_observations","import_web_observations"} <= names)
+                self.assertEqual(catalog["available_source_tools"]["x"],["import_browser_observations"])
+                self.assertEqual(catalog["readiness"]["official_apis"]["youtube"]["credentials"],"present_unverified")
+                self.assertNotIn("fixture-key-do-not-report",json.dumps(result.model_dump(mode="json")))
+        anyio.run(exercise)
+
     def test_api_only_mcp_job_reports_missing_credentials_without_mc_config(self):
         async def exercise():
             environment={k:v for k,v in os.environ.items() if k not in ('PYTHONPATH','MEDIA_WATCH_YOUTUBE_API_KEY')}

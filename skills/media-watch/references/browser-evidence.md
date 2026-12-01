@@ -9,3 +9,11 @@
 5. 社区和博主的常规更新用 Feed 或平台适配器，评论增量用现有的帖子监控能力。页面补证在需要核对时使用，不安排浏览器逐页长时间扫站。
 
 优先匿名公开页面与已经获得授权的 API；浏览器只做少量、按需的可见页面阅读，不绕过登录、验证码、访问限制或平台拒绝。遇异常登录提示、验证、429、403、自动化提示或页面连续异常时立即停站并报告，不能通过换账号、代理、指纹或工具重试。浏览器只能查看页面，不构成对媒体内容、历史范围或评论完整性的保证。不要自行获取或导出 Cookie、Token。
+
+使用 Ego 时先查 `get_capabilities()` 的 `available_source_tools`，再调用宿主提供的
+Ego 工具打开可见页面，按返回快照中的元素读取原帖。X 等专用平台导入用
+`import_browser_observations`，查 `sources=["ego-x"]`。公众号、公开网页使用
+`import_web_observations(origin="ego", observations=[…])`，每条用 `excerpt`
+保存原文，查 `sources=["open-web"]`。两条路径都用结果的 `item_ref`、
+`snapshot_ref` 调用 `get_evidence`，核对摘录和覆盖状态。具体参数见
+[安装手册](../../../docs/SETUP.zh-CN.md#复用已经登录的-ego)。

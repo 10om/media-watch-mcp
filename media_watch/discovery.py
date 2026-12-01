@@ -9,11 +9,12 @@ from . import tags
 MAX_REVISIONS=1200
 
 ROUTES = {
-    "search":{"tools":["search","list_collectors","start_research","queue_collect","get_research",
-                       "import_web_observations","get_evidence"],
+    "search":{"tools":["search","get_capabilities","list_collectors","start_research","queue_collect","get_research",
+                       "search_youtube","search_reddit_site","search_amap_places",
+                       "import_browser_observations","import_web_observations","get_evidence"],
               "scope":"Search index and configured sources; use a client web tool for new external links."},
     "track":{"tools":["list_sources","create_topic_monitor","create_creator_monitor",
-                      "create_thread_monitor","put_watch","get_updates","get_monitor_events"],
+                      "create_thread_monitor","create_reddit_monitor","put_watch","get_updates","get_monitor_events"],
              "scope":"Native monitoring on supported sources; poll configured feeds and releases separately."},
     "discover":{"tools":["list_sources","discover_activity","list_untagged","put_tags",
                          "search_trade_signals","get_evidence"],

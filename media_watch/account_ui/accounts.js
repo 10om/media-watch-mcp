@@ -45,7 +45,8 @@ const reasons = {
 const copy = {
   skip: ["跳到主要内容", "Skip to main content"],
   title: ["平台账号", "Platform accounts"],
-  description: ["登录采集平台，查看会话、验证结果和下次可尝试的时间。", "Sign in to sources and check sessions, verification and retry times."],
+  sourceNav: ["来源与能力", "Sources and capabilities"],
+  description: ["管理 MediaCrawler 登录。API、订阅和浏览器导入见「来源与能力」。", "Manage MediaCrawler sign-ins. See Sources and capabilities for APIs, feeds and browser imports."],
   refresh: ["刷新状态", "Refresh"],
   platforms: ["平台", "Platforms"],
   filterLabel: ["筛选平台", "Filter platforms"],
@@ -141,7 +142,7 @@ const rows = new Map();
 const requests = new Map();
 const pending = new Set();
 const messages = new Map();
-let data, selected, refreshing, confirmation;
+let data, selected, refreshing, confirmation, capabilityData;
 let healthy = false;
 let filter = "all";
 let english = false;
@@ -195,6 +196,105 @@ function holdText(hold) {
   const seconds = hold.retry_after_seconds;
   if (!seconds) return label;
   return label + " · " + (seconds < 60 ? seconds + choose(" 秒", " sec") : Math.ceil(seconds / 60) + choose(" 分钟", " min"));
+}
+
+const sourceDetails = {
+  youtube: ["YouTube", "视频搜索、评论采样", "Video search and sampled comments", "search_youtube / fetch_youtube_comments"],
+  reddit: ["Reddit", "跨社区搜索，需有效 OAuth 凭据", "Cross-community search with OAuth credentials", "search_reddit_site"],
+  amap: ["高德地图 / AMap", "地点和商户查询", "Place and business lookup", "search_amap_places"],
+  reddit_atom: ["Reddit Atom", "跟踪已配置的社区", "Track configured communities", "create_reddit_monitor"],
+  youtube_rss: ["YouTube RSS", "跟踪已知频道的新视频", "Track new videos from a known channel", "media_watch poll CONFIG"],
+  github_releases: ["GitHub Releases", "跟踪指定公开仓库的发版", "Track releases from selected public repositories", "media_watch poll CONFIG"],
+  hacker_news_rss: ["Hacker News RSS", "轮询首页 Feed", "Poll the front-page feed", "media_watch poll CONFIG"],
+  rss_atom: ["RSS / Atom", "跟踪已知订阅地址", "Track known feed URLs", "media_watch poll CONFIG"],
+  x: ["X / Twitter", "导入浏览器已读的原帖和有限评论", "Import observed posts and sampled comments", "import_browser_observations"],
+  wechat: ["微信公众号 / WeChat", "导入已读的公开文章", "Import excerpts from public articles", "import_web_observations"],
+  open_web: ["公开网页 / Public web", "导入公开页证据摘录", "Import public-page excerpts", "import_web_observations"],
+  agent_reach: ["Agent-Reach", "导入已有结构化结果", "Import existing structured results", "import_agent_reach_result"],
+  local_json: ["本地 JSON / Local JSON", "从本地导出文件导入内容和媒体引用", "Import content and media references from local exports", "media_watch ingest FILE"],
+};
+
+function capabilityElement(tag, content) {
+  const node = document.createElement(tag);
+  if (content !== undefined) node.textContent = content;
+  return node;
+}
+
+function renderCapabilities() {
+  const status = byId("capability-status");
+  const root = byId("capability-content");
+  if (!capabilityData) {
+    status.textContent = choose("正在检查本机来源配置…", "Checking local source configuration…");
+    return;
+  }
+  if (capabilityData === "unavailable") {
+    status.textContent = choose("无法读取来源清单。可用 MCP 的 get_capabilities 查询。", "Sources unavailable here. Call get_capabilities over MCP.");
+    return;
+  }
+  status.textContent = choose("状态来自账号服务的本机配置。请用 get_capabilities 核对 Hermes 当前连接。",
+    "Status reflects this account service. Call get_capabilities from Hermes to check its connection.");
+  const {source_catalog: catalog, source_tools: tools, readiness, poller, access_modes: modes} = capabilityData;
+  const groups = {
+    api: choose("官方 API", "Official APIs"),
+    subscription: choose("订阅与定时采集", "Subscriptions and polling"),
+    browser: choose("浏览器与外部导入", "Browser and external imports"),
+  };
+  const grid = capabilityElement("div");
+  grid.className = "capability-grid";
+  for (const [group, sources] of Object.entries(catalog)) {
+    const card = capabilityElement("section");
+    const list = capabilityElement("ul");
+    card.append(capabilityElement("h3", groups[group]), list);
+    for (const id of sources) {
+      if (!sourceDetails[id]) continue;
+      const [name, zh, en, tool] = sourceDetails[id];
+      const row = capabilityElement("li");
+      let state = "";
+      if (group === "api") {
+        const entry = readiness.official_apis[id];
+        state = entry.credentials === "missing" ? choose("缺凭据", "Credentials missing") :
+          entry.status === "eligible_unverified" ? choose("凭据已配置，待验证", "Configured, unverified") : entry.status;
+      } else if (id === "reddit_atom") {
+        state = readiness.reddit_atom.communities.length + choose(" 个社区", " communities");
+      } else if (id === "github_releases") {
+        state = poller.release_sources_registered.length + choose(" 个已登记来源", " registered sources");
+      } else if (id === "hacker_news_rss") {
+        state = poller.hacker_news_example_registered ? choose("示例来源已登记", "Example source registered") :
+          choose("可配置订阅", "Feed may be configured");
+      } else if (id === "rss_atom") {
+        state = poller.schedules_registered + choose(" 个已登记轮询目标（合计）", " registered poll targets (total)");
+      }
+      row.append(capabilityElement("strong", name), capabilityElement("p", choose(zh, en)),
+        capabilityElement("code", tools[id]?.join(" / ") || tool));
+      if (state) row.append(capabilityElement("small", state));
+      list.append(row);
+    }
+    grid.append(card);
+  }
+  const details = capabilityElement("details");
+  details.className = "capability-access";
+  details.append(capabilityElement("summary", choose("Hermes 连接与 Ego 技术详情", "Hermes connection and Ego details")));
+  const access = capabilityElement("ul");
+  access.append(
+    capabilityElement("li", choose("本地 stdio MCP 提供研究、监控、媒体处理和证据导入工具。", "Local stdio exposes research, monitoring, media processing, and import tools.")),
+    capabilityElement("li", choose("默认 HTTP 读取索引和已有任务。", "Default HTTP reads the index and existing jobs.")),
+    capabilityElement("li", choose("Bearer 鉴权额外开放 ", "Bearer authentication also enables ") +
+      modes.authenticated_queue.additional_tools.join(", ")),
+    capabilityElement("li", choose("Ego 由 Agent 宿主调用。读取原帖后，通过本地 MCP 提交浏览器实际观察到的内容。", "The agent host runs Ego and sends observed content to the local MCP after reading the original page.")),
+  );
+  details.append(access, capabilityElement("p", choose("实际工具清单", "Actual tool list")),
+    capabilityElement("code", "get_capabilities → tool_names"));
+  root.replaceChildren(grid, details);
+}
+
+async function loadCapabilities() {
+  try {
+    const result = await request("/capabilities");
+    capabilityData = result.source_catalog ? result : "unavailable";
+  } catch {
+    capabilityData = "unavailable";
+  }
+  renderCapabilities();
 }
 
 function listingStatus(account) {
@@ -462,10 +562,13 @@ elements.language.onclick = () => {
   try { localStorage.setItem("mw-account-language", english ? "en" : "zh"); } catch {}
   translatePage();
   render();
+  renderCapabilities();
 };
-elements.refresh.onclick = refresh;
+elements.refresh.onclick = () => { refresh(); loadCapabilities(); };
 translatePage();
 refresh();
+renderCapabilities();
+loadCapabilities();
 window.setInterval(() => { if (!document.hidden) refresh(); }, 2000);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) clearQR();
