@@ -725,9 +725,9 @@ def export_probe(out,platform,mode):
     root=resolve_export_root(out,platform)
     found=[]
     if root.is_dir() and not root.is_symlink():
-        found=[str(p.relative_to(out)) for p in sorted(root.glob(f"{mode}_*.jsonl"))
+        found=[p.relative_to(out).as_posix() for p in sorted(root.glob(f"{mode}_*.jsonl"))
                if p.is_file() and not p.is_symlink()][:30]
-    return {"expected":str(root.relative_to(out)/f"{mode}_contents_*.jsonl"),
+    return {"expected":(root.relative_to(out)/f"{mode}_contents_*.jsonl").as_posix(),
             "found":found,"scope":"temporary_export_filenames"}
 
 

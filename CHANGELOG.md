@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.2
+
+- Use consistent relative filenames in collector diagnostics on Windows and POSIX.
+- Close the temporary SQLite connection used by the legacy database migration test.
+
 ## 0.9.1
 
 - Added a wheel-only offline demo and generated Hermes and standard MCP client

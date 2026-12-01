@@ -1,5 +1,6 @@
 """Regression tests for guard accounting, evidence quality, and durable operation."""
 import json
+from contextlib import closing
 import os
 from pathlib import Path
 import sqlite3
@@ -208,7 +209,7 @@ os._exit(137)
 
     def test_old_database_migrates_and_initialized_open_does_not_take_writer_lock(self):
         old=self.root/"old.sqlite3"
-        with sqlite3.connect(old) as db:
+        with closing(sqlite3.connect(old)) as db, db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA_V1)
             db.execute("INSERT INTO meta VALUES ('cursor_key',?)",("12"*32,))
