@@ -3,8 +3,11 @@ from contextlib import asynccontextmanager
 from collections import Counter
 from datetime import date, datetime, time as midnight, timedelta, timezone
 from functools import partial, wraps
+from hmac import compare_digest
 from inspect import iscoroutinefunction
 import logging
+import os
+import re
 from pydantic import AwareDatetime
 import anyio
 import time
@@ -80,6 +83,12 @@ LOOPBACK_HOSTS = frozenset({"127.0.0.1","::1","localhost"})
 
 def make_server(store: Store, collector=None, *, http=False, host="127.0.0.1", port=8000):
     from . import bili_jobs, media, research
+    from starlette.responses import JSONResponse
+
+    token = os.environ.get("MEDIA_WATCH_QUEUE_TOKEN") if http else None
+    if token is not None and not re.fullmatch(r"[A-Za-z0-9_~.+/-]{32,256}", token):
+        raise ValueError("MEDIA_WATCH_QUEUE_TOKEN must be 32–256 URL-safe token characters")
+    remote_tools = READ_ONLY_TOOLS | ({"queue_collect", "search_amap_places"} if token else set())
 
     @asynccontextmanager
     async def lifespan(_):
@@ -156,7 +165,7 @@ def make_server(store: Store, collector=None, *, http=False, host="127.0.0.1", p
 
     def tool(**options):
         def register(fn):
-            if http and fn.__name__ not in READ_ONLY_TOOLS:
+            if http and fn.__name__ not in remote_tools:
                 return fn
             if iscoroutinefunction(fn):
                 return app.tool(**options)(fn)
@@ -171,7 +180,10 @@ def make_server(store: Store, collector=None, *, http=False, host="127.0.0.1", p
     @tool(structured_output=True)
     def get_source_routes(task: Optional[Literal["search","track","discover"]]=None) -> dict[str,Any]:
         """Read task routing on demand. Omit the task for a compact catalog; this does not enable any source."""
-        return discovery.route(task,http,READ_ONLY_TOOLS)
+        result=discovery.route(task,http,remote_tools)
+        if http and token:
+            result["mode"]="authenticated_queue"
+        return result
 
     @tool(structured_output=True)
     def discover_activity(rubric: tagging.Rubric, window_hours: Annotated[int,Field(ge=6,le=336)]=48,
@@ -229,6 +241,24 @@ def make_server(store: Store, collector=None, *, http=False, host="127.0.0.1", p
     @tool(structured_output=True)
     def start_research(plan: research.Plan) -> dict[str,Any]:
         """Persistent research. By default query only the index. For live work select platforms, reddit_communities or api_search_sources (youtube/reddit), or set use_configured_sources=true to include configured browser collectors, feeds and search APIs. Pass api_search_sources=[] to exclude API search explicitly. API sources require credentials; research may request up to three pages per query within discovery budget. get_research reports omitted sources and task gaps."""
+        return research.start(store,collector,plan)
+
+    @tool(structured_output=True)
+    def queue_collect(platform: Literal["xhs","dy","bili","zhihu","ks","wb","tieba","youtube","reddit"],
+                      query: Annotated[str,Field(min_length=1,max_length=160)]) -> dict[str,Any]:
+        """Queue one search sample under existing platform budgets. Poll get_research with the returned job_id."""
+        query = query.strip()
+        if not query or query.startswith("-") or "," in query or any(ord(c)<32 for c in query):
+            return {"status":"invalid","reason":"supply_one_phrase_without_commas_or_control_characters"}
+        api = platform in {"youtube","reddit"}
+        if api and not capabilities.configured(platform):
+            return {"status":"not_configured","reason":"api_credentials_required"}
+        if not api and (not collector or platform not in collector.live_search_platforms):
+            return {"status":"not_configured","reason":"platform_not_enabled"}
+        plan = research.Plan(question=query, angles=[research.Angle(name="search",queries=[query])],
+                             api_search_sources=[platform] if api else [],
+                             platforms=[] if api else [platform],
+                             max_discovery=1,max_details=0,comments=0)
         return research.start(store,collector,plan)
 
     @tool(structured_output=True)
@@ -374,9 +404,11 @@ def make_server(store: Store, collector=None, *, http=False, host="127.0.0.1", p
         return await anyio.to_thread.run_sync(media.document_excerpt,store,item_ref,evidence_id,page)
 
     @tool(structured_output=True)
-    def list_sources() -> dict[str, Any]:
+    def list_sources(include_non_social: bool=False) -> dict[str, Any]:
         """List registered sources, actual coverage scope and last import/poll status."""
-        return {"sources":store.sources()}
+        rows=store.sources()
+        return {"sources":[s for s in rows if include_non_social or s["source_kind"]=="social_ugc"],
+                "non_social_sources":sum(s["source_kind"]!="social_ugc" for s in rows)}
 
     @tool(structured_output=True)
     def import_agent_reach_result(envelope: dict[str,Any],
@@ -397,15 +429,16 @@ def make_server(store: Store, collector=None, *, http=False, host="127.0.0.1", p
                published_before: Optional[PublishedBound]=None,
                sort: Literal["recent","oldest","relevance"]="recent",
                match: Literal["auto","phrase","tokens"]="auto",
-               tags: Optional[tagging.Filter]=None) -> dict[str, Any]:
-        """Search the local index. Date-only bounds use midnight UTC+08:00 (before is exclusive) or supply an ISO datetime with offset. Recent/oldest order by observation; relevance uses text matches."""
+               tags: Optional[tagging.Filter]=None, include_non_social: bool=False) -> dict[str, Any]:
+        """Search the local index. Defaults to social posts; select sources or include_non_social to read reference sources. Date-only bounds use midnight UTC+08:00."""
         try:
             after,before=publication_bound(published_after),publication_bound(published_before)
         except ValueError:
             return {"status":"invalid_date","reason":"use a valid date or an ISO datetime with explicit offset"}
         return store.search(query, sorted(set(sources or [])), sorted(set(sections or DEFAULT_SECTIONS)),
                             author_id,limit,cursor,alternatives=alternatives or (),exclude=exclude or (),
-                            published_after=after,published_before=before,sort=sort,match=match,tags=tags)
+                            published_after=after,published_before=before,sort=sort,match=match,tags=tags,
+                            include_non_social=include_non_social)
 
     @tool(structured_output=True)
     async def search_reddit_site(query: Annotated[str,Field(min_length=1,max_length=160)],
@@ -701,4 +734,17 @@ def make_server(store: Store, collector=None, *, http=False, host="127.0.0.1", p
             yield state
 
     asgi.router.lifespan_context=http_lifespan
+    if token:
+        expected = ("Bearer " + token).encode("ascii")
+
+        async def authorized(scope, receive, send):
+            if scope["type"] == "http":
+                supplied = [value for name,value in scope["headers"] if name == b"authorization"]
+                if len(supplied) != 1 or not compare_digest(supplied[0], expected):
+                    await JSONResponse({"error":"bearer_token_required"}, status_code=401,
+                                       headers={"WWW-Authenticate":"Bearer"})(scope,receive,send)
+                    return
+            await asgi(scope,receive,send)
+
+        return authorized
     return asgi

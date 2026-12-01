@@ -34,11 +34,15 @@ class Session:
     qr: str | None = None
     reason: str | None = None
     next_action: str | None = None
+    setup_error_hint: str | None = None
+    qr_not_found: bool = False
     cancel: Event = field(default_factory=Event)
     thread: Thread | None = None
 
     def public(self, qr=False):
         return {"session_id":self.id,"state":self.state,"mode":self.mode,"reason":self.reason,"next_action":self.next_action,
+                "setup_error_hint":self.setup_error_hint,
+                "qr_not_found":self.qr_not_found,
                 "seconds_remaining":max(0,int(self.deadline-monotonic()+0.999)) if self.state in ACTIVE else None,
                 **({"qr_png":self.qr} if qr and self.state=="qr_ready" and self.qr and self.deadline>monotonic() else {})}
 
@@ -71,10 +75,12 @@ class Accounts:
                     return
                 if stage=="qr_ready":
                     s.state,s.qr=stage,qr
+                    s.qr_not_found=False
                 elif stage=="checking_session":
                     s.state,s.qr=stage,None
                 elif stage in {"login_page","qr_not_found"} and s.state!="qr_ready":
                     s.state="waiting_scan"
+                    s.qr_not_found=stage=="qr_not_found"
         try:
             result=classify(collect.login(self.store,self.cfg,platform,observer=update if web else None,cancel=s.cancel))
         except Exception:
@@ -89,6 +95,7 @@ class Accounts:
                 "login_timeout":("timeout","open_the_platform_window" if web and not s.qr else "wait_until_eligible"),
             }
             s.reason,s.next_action=hints.get(reason,(reason,result.get("next_action")))
+            s.setup_error_hint=result.get("setup_error_hint")
             s.state=("success" if result["status"]=="ok" else "cancelled" if reason=="login_cancelled" else
                      "timeout" if reason in {"crawler_timeout","login_timeout"} else "failed")
             s.qr=None
@@ -159,10 +166,11 @@ class Accounts:
                 row=latest.get(platform,{})
                 profile=collect.login_status(self.cfg,platform) if platform in self.enabled else "not_configured"
                 state=("not_configured" if profile=="not_configured" else "login_in_progress" if s and s.state in ACTIVE
-                       else "not_logged_in" if profile=="profile_missing"
+                       else "not_logged_in" if profile in {"profile_missing","profile_incompatible","profile_unsafe"}
                        else "last_check_verified" if row.get("login_stage")=="verified" or s and s.state=="success" and not row.get("reason")
                        else "unverified")
                 result[platform]={"state":state,"last_checked_at":row.get("checked_at"),
+                                  "profile_status":profile,
                                   "last_failure":row.get("reason"),"profile_present":profile not in {"profile_missing","not_configured"},
                                   "login_hold":eligibility.get(platform),
                                   "session":s.public() if s else None}

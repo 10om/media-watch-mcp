@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import sqlite3
@@ -195,7 +196,7 @@ def _windows_collector_runtime(cfg):
         "except (ImportError, OSError):\n    sys.exit(3)\n"
         "try:\n    import execjs\n"
         "except ImportError:\n    sys.exit(4)\n"
-        "try:\n    assert execjs.get('Node').eval('1 + 1') == 2\n"
+        "try:\n    print(execjs.get('Node').eval('process.version'))\n"
         "except Exception:\n    sys.exit(5)\n"
     )
     try:
@@ -204,7 +205,9 @@ def _windows_collector_runtime(cfg):
     except (OSError, subprocess.SubprocessError):
         return {"status":"failed", "next_action":"check_collector_python"}
     if result.returncode == 0:
-        return {"status":"verified", "runtime":"node"}
+        version=result.stdout.strip()
+        return {"status":"verified", "runtime":"node",
+                "version":version.decode("ascii") if re.fullmatch(rb"v\d+\.\d+\.\d+",version) else None}
     reason, action = {
         3: ("windows_username_unavailable", "run_under_a_windows_user_account"),
         4: ("execjs_unavailable", "install_collector_dependencies"),
@@ -335,8 +338,15 @@ def doctor(layout, *, db=None, config=None, port=8000, index_only=False, validat
         if compat.WINDOWS:
             checks["collector_runtime"] = _windows_collector_runtime(cfg)
             problems |= checks["collector_runtime"]["status"] != "verified"
+            env=compat.collector_environment()
+            missing_env=[key for key in ("USERNAME","PATHEXT") if not env.get(key)]
+            checks["os"]["collector_environment_missing"]=missing_env
+            checks["os"]["collector_environment_restored"]=[
+                key for key in ("USERNAME","PATHEXT") if env.get(key) and not os.environ.get(key)]
+            problems |= bool(missing_env)
         platforms = set(cfg.live_search_platforms) | set(cfg.detail_platforms) | {t.platform for t in cfg.targets.values()}
         checks["profiles"] = {p:login_status(cfg,p) for p in sorted(platforms)}
+        problems |= any(status in {"profile_incompatible","profile_unsafe"} for status in checks["profiles"].values())
         problems |= bool(missing or changed) or checks["browser"]["status"] != "launch_verified"
     index = Path(db or layout.db)
     checks["index"] = {"status":"present_unverified" if index.is_file() else "missing",

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Media Watch · 数据控制台</title>
+  <link rel="stylesheet" href="/data.css">
+  <script src="/data.js" defer></script>
+</head>
+<body>
+  <header class="top"><div class="wrap brand">
+    <strong>Media Watch <span data-i="workspace">数据控制台</span></strong>
+    <button type="button" id="language" lang="en">English</button>
+  </div></header>
+  <main class="wrap">
+    <div class="heading">
+      <div><p class="eyebrow" data-i="readonly">本机索引 · 只读</p>
+        <h1 id="heading" data-i="overview">总览</h1></div>
+      <label class="rubric"><span data-i="rubric">评分规则</span>
+        <input id="rubric" maxlength="64" pattern="[A-Za-z0-9_.:\-]{1,64}" data-placeholder="allRules" placeholder="全部规则">
+      </label>
+    </div>
+    <nav aria-label="Data console">
+      <button type="button" data-view="overview" data-i="overview" aria-current="page">总览</button>
+      <button type="button" data-view="items" data-i="items">内容</button>
+      <button type="button" data-view="tags" data-i="tags">标签</button>
+      <button type="button" data-view="tables" data-i="tables">数据表</button>
+    </nav>
+    <p id="status" role="status" class="status"></p>
+    <div id="filters" class="filters" hidden>
+      <label><span data-i="keyword">标题或条目 ID</span><input id="keyword" maxlength="220" type="search"></label>
+      <label><span data-i="source">来源</span><select id="source"><option value="" data-i="allSources">所有来源</option></select></label>
+      <label><span data-i="tagState">打标状态</span><select id="tagged"><option value="" data-i="allStates">所有状态</option><option value="yes" data-i="tagged">已打标</option><option value="no" data-i="untagged">未打标</option></select></label>
+      <button id="search" data-i="search" type="button">筛选</button>
+    </div>
+    <section id="result" aria-labelledby="heading"></section>
+  </main>
+</body>
+</html>

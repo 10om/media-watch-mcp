@@ -9,7 +9,7 @@ from . import tags
 MAX_REVISIONS=1200
 
 ROUTES = {
-    "search":{"tools":["search","list_collectors","start_research","get_research",
+    "search":{"tools":["search","list_collectors","start_research","queue_collect","get_research",
                        "import_web_observations","get_evidence"],
               "scope":"Search index and configured sources; use a client web tool for new external links."},
     "track":{"tools":["list_sources","create_topic_monitor","create_creator_monitor",
@@ -34,7 +34,8 @@ def sample(store,rubric,window_hours,limit,sources):
     cutoff=(now-timedelta(hours=window_hours)).isoformat(timespec="seconds")
     start=(now-timedelta(hours=2*window_hours)).isoformat(timespec="seconds")
     marks=",".join("?" for _ in sources)
-    source_filter=f" AND i.source IN ({marks})" if sources else ""
+    source_filter=(f" AND i.source IN ({marks})" if sources else
+                   " AND i.source IN (SELECT source FROM sources WHERE source_kind='social_ugc')")
     clusters=defaultdict(lambda:{"recent":[],"prior":[]})
     recent=[]
     seen_urls,seen_hashes=set(),set()

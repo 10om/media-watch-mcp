@@ -48,7 +48,7 @@ class OpenSourcesTest(unittest.TestCase):
 
     def test_release_poll_persists_revisions_and_stops_globally_on_denial(self):
         def target(repo,source):
-            return {"repository":repo,"source":source,"kind":"github-releases","interval_seconds":3600}
+            return {"repository":repo,"source":source,"kind":"github-releases","allow_non_social":True,"interval_seconds":3600}
         a,b=PollerConfig.model_validate({"targets":[target("org/repo","github-first"),target("org/second","github-second")]}).targets
         body={"id":42,"name":"Tool v1.0","html_url":"https://github.com/org/repo/releases/tag/v1.0",
               "body":"First release notes","published_at":"2026-12-01T00:00:00Z","author":{"login":"maintainer"}}
@@ -89,7 +89,8 @@ class OpenSourcesTest(unittest.TestCase):
         observe("repost.example",4,"first user report",0)
         observe("seller.example",5,"sponsored link",0,ad=True)
         observe("new.example",6,"needs a human or agent label",0,label=None)
-        result=discovery.sample(self.store,"topics-v1",6,10,[])
+        self.assertEqual(discovery.sample(self.store,"topics-v1",6,10,[])["candidates"],[])
+        result=discovery.sample(self.store,"topics-v1",6,10,["open-web"])
         c,=result["candidates"]
         self.assertEqual((c["recent_count"],c["prior_count"],c["distinct_hosts"]),(2,1,2))
         self.assertEqual(result["excluded"],{"matching_url_or_content":1,"tagged_promotion_or_repost":1})

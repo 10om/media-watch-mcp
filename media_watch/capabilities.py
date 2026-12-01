@@ -96,8 +96,12 @@ def inventory(store, cfg=None, *, read_only=False):
                                  next_action="media_watch doctor"))
             elif memo.get("next_run",{}).get("status") not in {None,"eligible"}:
                 row.update(memo["next_run"])
-            elif cfg.require_saved_login and profile=="profile_missing":
-                row.update(_lane("login_required",reason="saved_browser_profile_missing",
+            elif profile=="profile_unsafe":
+                row.update(_lane("setup_incomplete",reason="profile_unsafe",
+                                 next_action="check_profile_path_and_permissions"))
+            elif profile=="profile_incompatible" or cfg.require_saved_login and profile=="profile_missing":
+                row.update(_lane("login_required",reason="relogin_required" if profile=="profile_incompatible"
+                                 else "saved_browser_profile_missing",
                                  next_action=f"media_watch login {platform}"))
             else:
                 row.update(_lane("eligible_unverified", reason="next_request_not_yet_verified"))

@@ -5,7 +5,7 @@ import json
 import os
 from typing import Annotated, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, TypeAdapter, model_validator
 
 from .models import Record
 
@@ -128,7 +128,7 @@ def put_tags(store,rubric,model,assessments):
                 actual=content_hash(json.loads(row["data"])["title"],store.evidence_map(db,row["seq"]))
                 db.execute("UPDATE revisions SET content_hash=? WHERE seq=?",(actual,row["seq"]))
             if entry.content_hash!=actual:
-                results.append({**result,"status":"stale_content"})
+                results.append({**result,"status":"stale_content","next_action":"export_again_and_reassess"})
                 continue
             labels={k:getattr(entry,k) for k in VALUE_FIELDS if getattr(entry,k) is not None}
             if entry.origin=="agent":
@@ -159,6 +159,19 @@ def put_tags(store,rubric,model,assessments):
             results.append({**result,"status":"written"})
     return {"status":"ok" if written or all(r["status"]=="unchanged" for r in results) else "partial",
             "written":written,"daily_writes_remaining":left,"results":results}
+
+
+def backfill(store,rubric,model,limit,before,raw=None):
+    name=TypeAdapter(Rubric)
+    rubric,model=name.validate_python(rubric),name.validate_python(model)
+    if raw is None:
+        if before is not None and before < 1:
+            raise ValueError("before must be positive")
+        return list_untagged(store,rubric,model,limit,before)
+    batch=TypeAdapter(Annotated[list[Assessment],Field(min_length=1,max_length=20)]).validate_json(raw)
+    if any(entry.origin!="agent" for entry in batch):
+        return {"status":"invalid","reason":"human_tags_require_tag_human"}
+    return put_tags(store,rubric,model,batch)
 
 
 def effective(db,ref,rubric,hash_value):

@@ -3,59 +3,100 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="referrer" content="no-referrer">
-  <title>Media Watch · 平台账号</title>
+  <title>平台账号 · Media Watch</title>
   <link rel="stylesheet" href="/accounts.css">
   <script defer src="/accounts.js"></script>
 </head>
 <body>
+  <a class="skip" href="#main" data-copy="skip">跳到主要内容</a>
   <header class="top">
     <div class="wrap top-inner">
-      <div class="brand"><span class="mark" aria-hidden="true">M</span> Media Watch</div>
-      <span class="local"><i aria-hidden="true"></i> 本机管理</span>
+      <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Media Watch</div>
+      <div class="top-tools">
+        <span id="connection" class="connection" data-tone="neutral" role="status">正在连接本机服务</span>
+        <button id="language" class="button quiet" type="button" lang="en">English</button>
+      </div>
     </div>
   </header>
-  <main class="wrap">
-    <div class="intro">
+  <main id="main" class="wrap" tabindex="-1">
+    <header class="page-head">
       <div>
-        <h1>平台账号</h1>
-        <p>登录你要采集的平台，查看各账号最近的验证结果。</p>
+        <h1 data-copy="title">平台账号</h1>
+        <p data-copy="description">登录采集平台，查看会话、验证结果和下次可尝试的时间。</p>
       </div>
-      <button id="refresh" type="button" class="button secondary">刷新状态</button>
+      <button id="refresh" type="button" class="button secondary" data-copy="refresh">刷新状态</button>
+    </header>
+    <div id="service-error" class="service-error" role="alert" hidden></div>
+    <div class="workspace">
+      <section id="platforms" class="directory" aria-labelledby="list-title">
+        <div class="directory-head">
+          <h2 id="list-title" data-copy="platforms">平台</h2>
+          <span id="counts" class="muted"></span>
+        </div>
+        <div class="filters" aria-label="筛选平台" data-label="filterLabel" role="group">
+          <button type="button" data-filter="all" data-copy="all" aria-pressed="true">全部</button>
+          <button type="button" data-filter="attention" data-copy="attention" aria-pressed="false">待处理</button>
+          <button type="button" data-filter="verified" data-copy="verified" aria-pressed="false">已验证</button>
+        </div>
+        <ul id="accounts" class="account-list"></ul>
+        <p id="empty" class="empty" hidden></p>
+      </section>
+      <section id="detail-panel" class="detail-panel" aria-labelledby="detail-title" hidden>
+        <div class="detail-head">
+          <span id="platform-mark" class="platform-mark large" aria-hidden="true"></span>
+          <div>
+            <h2 id="detail-title" tabindex="-1"></h2>
+            <p id="checked" class="muted"></p>
+          </div>
+          <span id="badge" class="badge"></span>
+        </div>
+        <div class="detail-body">
+          <div class="task-head">
+            <h3 id="phase" role="status" tabindex="-1"></h3>
+            <span id="countdown" class="countdown" hidden></span>
+          </div>
+          <p id="detail" class="detail-copy"></p>
+          <ol id="steps" class="steps" hidden>
+            <li data-copy="stepOpen">打开登录页</li>
+            <li data-copy="stepScan">扫码确认</li>
+            <li data-copy="stepVerify">验证会话</li>
+          </ol>
+          <div id="qr-area" class="qr-area" hidden>
+            <p data-copy="qrHint">二维码仅在当前登录会话中有效。</p>
+          </div>
+          <p id="hold" class="hold" hidden></p>
+          <p id="feedback" class="feedback" role="status" hidden></p>
+          <div class="actions">
+            <button id="scan" class="button primary" type="button" data-copy="scan">网页扫码</button>
+            <button id="desktop" class="button secondary" type="button" data-copy="desktop">打开登录窗口</button>
+            <button id="cancel" class="button secondary" type="button" data-copy="cancel" hidden>取消登录</button>
+          </div>
+          <details id="technical" class="technical" hidden>
+            <summary data-copy="technical">技术详情</summary>
+            <code id="technical-code"></code>
+          </details>
+        </div>
+        <footer class="detail-foot">
+          <span id="profile" class="muted"></span>
+          <button id="logout" class="button danger quiet" type="button" data-copy="logout">清除登录资料</button>
+        </footer>
+      </section>
     </div>
-    <aside class="notice" id="environment" aria-live="polite">
-      <span class="notice-icon" aria-hidden="true">i</span>
-      <div><strong id="environment-title">正在检查运行环境</strong><p id="environment-detail"></p></div>
-    </aside>
-    <div class="section-head">
-      <h2>平台列表</h2>
-      <span id="counts" class="muted"></span>
-    </div>
-    <div id="service-error" class="service-error" role="status" hidden></div>
-    <div id="accounts" class="grid" aria-label="平台列表"></div>
+    <footer class="environment" id="environment" hidden>
+      <span data-copy="environment">采集环境</span>
+      <p id="environment-detail"></p>
+    </footer>
+    <noscript>此页面需要 JavaScript。JavaScript is required for the account page.</noscript>
   </main>
-  <template id="account-card">
-    <article class="card">
-      <header class="card-head">
-        <span class="avatar" aria-hidden="true"></span>
-        <h3></h3>
-        <span class="badge"></span>
-      </header>
-      <p class="checked muted"></p>
-      <div class="session" hidden>
-        <div class="session-head"><strong class="phase"></strong><span class="countdown"></span></div>
-        <p class="detail"></p>
-        <img class="qr" alt="平台登录二维码" hidden>
-      </div>
-      <p class="hold" hidden></p>
-      <p class="feedback" aria-live="polite" hidden></p>
+  <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-copy">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-copy" data-copy="confirmCopy">清除后，再次采集可能需要重新登录。</p>
       <div class="actions">
-        <button class="button primary scan" type="button">网页扫码</button>
-        <button class="button secondary desktop" type="button">打开窗口</button>
-        <button class="button secondary cancel" type="button" hidden>取消</button>
-        <button class="button text logout" type="button" hidden>退出</button>
+        <button class="button secondary" value="cancel" data-copy="keep" autofocus>保留资料</button>
+        <button class="button danger-solid" value="logout" data-copy="confirmLogout">确认清除</button>
       </div>
-    </article>
-  </template>
+    </form>
+  </dialog>
 </body>
 </html>

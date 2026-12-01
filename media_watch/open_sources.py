@@ -87,7 +87,7 @@ def import_observations(store, observations, origin, query=None):
                                   "platform_fields":{"state":"sampled","reason":"caller-supplied capture metadata"}}}
     batch=Batch.model_validate({"source":"open-web","items":list(items.values()),
                                "query_provenance":{ident:[query] for ident in items} if query else {}})
-    result=store.ingest(batch,candidate_limit=len(items))
+    result=store.ingest(batch,candidate_limit=len(items),source_kind="web_reference")
     return {**result,"scope":"imported_web_excerpts","live_fetch_performed":False}
 
 
@@ -148,7 +148,7 @@ def poll_github(store, source, repo, interval_seconds=3600):
                         "next_action":"wait_for_next_scheduled_poll"}
             db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)",(key,str(current)))
         try:
-            return {**store.ingest(github_releases(source,repo)),"scope":"ten_public_repository_releases"}
+            return {**store.ingest(github_releases(source,repo),source_kind="release_feed"),"scope":"ten_public_repository_releases"}
         except HTTPError as exc:
             code=exc.code
             if code in {401,403,429}:

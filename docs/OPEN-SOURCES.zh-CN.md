@@ -22,4 +22,12 @@ media_watch mcp-config
 
 命令保持同一个 `--home` 或 `--db`。样例网页摘录是虚构数据。去掉 `--once` 后，独立 poller 按本地配置持续运行；stdio 或远端 HTTP 服务本身不会启动这个公开源 poller。第一次成功轮询建立基线后，再用 `put_watch` 从该来源订阅整个样本流或按关键词与作者筛选。GitHub 每个目标至少间隔一小时，单次最多十个发布；401、403、429 会暂停当前库的 GitHub 发布采集，复核后显式 `resume-github-releases`。收到限流时不切换采集路径继续请求。
 
-Agent 的 Skill 是任务入口，各场景参考页按需读取；`get_source_routes` 是 MCP 内的精简路由表。它不会下载代码、动态安装扩展或修改工具列表。只读 HTTP 看得到路由和发现结果，不能写入网页证据或发起调研。可写 MCP 的 `import_web_observations` 只保存传入的公开摘录，不访问用户提交的任意 URL、不执行页面代码、不下载附件，也不把摘录标为全文。
+Agent 的 Skill 是任务入口，各场景参考页按需读取；`get_source_routes` 是 MCP 内的精简路由表。它不会下载代码、动态安装扩展或修改工具列表。HTTP 默认只读。启用鉴权后可发起限定范围的采集任务，导入网页证据请使用本机 stdio。可写 MCP 的 `import_web_observations` 只保存传入的公开摘录，不访问用户提交的任意 URL、不执行页面代码、不下载附件，也不把摘录标为全文。
+
+### 来源范围
+
+索引检索和来源清单默认面向社媒帖子。查询其他来源时，可显式传入 `sources`，
+也可在搜索和来源清单中设置 `include_non_social=true`。清单会显示来源类型
+`source_kind` 及是否实际入库 `has_items`。RSS 或 Atom 轮询项需声明
+`source_kind`。非社媒轮询再加 `allow_non_social: true` 才会发请求并入库。
+迁移会标记可识别的旧订阅及发布记录并保留数据。旧版本的查询游标需要重新生成。

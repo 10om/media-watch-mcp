@@ -151,3 +151,44 @@ A 421 usually means the incoming Host differs from the local MCP listener's
 expected host and port. Fix the proxy Host; keep DNS rebinding and origin
 checks on. Public proxies and tunneling of the login control page are outside
 this setup.
+
+### Authenticated collection
+
+HTTP defaults to read-only. Set `MEDIA_WATCH_QUEUE_TOKEN` in the MCP server's
+environment to open the authenticated queue. Generate a secret with
+`python -c "import secrets; print(secrets.token_urlsafe(32))"` and configure
+the MCP client to send it as `Authorization: Bearer TOKEN` on every request.
+Keep the listener on loopback. If you use a TLS reverse proxy, forward the
+Bearer header and use a location without HTTP Basic authentication. The same
+header cannot carry both credentials.
+
+Use `queue_collect(platform="bili", query="…")` to submit a single search
+sample. Poll `get_research(job_id=…)` for results, delays and gaps. The worker
+uses the local connector configuration and request budgets. YouTube and Reddit
+use configured official API credentials. Authenticated HTTP also exposes
+`search_amap_places` when an AMap key is configured. Deletion, imports and label
+writes remain local stdio or CLI operations.
+
+### Browse the local index and score existing records
+
+`media_watch --db PATH data-web` opens the read-only browser console at
+`http://127.0.0.1:18894/`. Use the same database path as your MCP server.
+After upgrading, open the index with MCP or run a regular query once to apply
+schema migrations before using the viewer.
+
+```bash
+media_watch --db PATH tag-backfill export usefulness-v1 your-model
+media_watch --db PATH tag-backfill apply usefulness-v1 your-model --file assessments.json
+```
+
+Pass `next_before` as `--before` to continue exporting. The model returns
+a JSON array of up to 20 records, each containing `item_ref`, `content_hash`,
+`relevance`, and `value` (`low`, `medium` or `high` for both labels).
+Review `results` for per-item outcomes. Re-export and assess items marked
+`stale_content`. Each new agent assessment counts against
+`MEDIA_WATCH_TAG_DAILY_LIMIT`.
+
+The account page lists profile status and reports short setup diagnostics.
+Profiles with a recorded foreign operating system are moved aside before
+launch. Older profiles without a marker show that their origin is unknown.
+If Tieba has no readable QR element, use its normal desktop window to sign in.

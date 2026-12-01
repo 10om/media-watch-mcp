@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.4
+
+- Add a bilingual, read-only index console and CLI tag backfill.
+- Separate social posts from opt-in reference sources in research and search.
+- Add an authenticated HTTP collection queue for configured sources.
+- Add frame-aware Tieba QR lookup, browser profile isolation, and safe setup diagnostics.
+
 ## 0.9.3
 
 - Fix web QR login in services without a graphical desktop. The login window

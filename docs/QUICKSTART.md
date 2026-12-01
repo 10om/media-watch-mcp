@@ -23,7 +23,7 @@ py -3.12 -m venv .venv
 Then install the GitHub release and try a fictional sample:
 
 ```bash
-python -m pip install https://github.com/10om/media-watch-mcp/releases/download/v0.9.3/media_watch_mcp-0.9.3-py3-none-any.whl
+python -m pip install https://github.com/10om/media-watch-mcp/releases/download/v0.9.4/media_watch_mcp-0.9.4-py3-none-any.whl
 media_watch init --index-only
 media_watch demo
 media_watch query coffee --source media-watch-demo
@@ -39,7 +39,7 @@ For clients with a stdio command form instead of a config file, copy the generat
 
 ## Add real sources
 
-- Public releases and feeds: get the sample config from [the source archive](https://github.com/10om/media-watch-mcp/releases/tag/v0.9.3), then follow [the public source guide](OPEN-SOURCES.md).
+- Public releases and feeds: get the sample config from [the source archive](https://github.com/10om/media-watch-mcp/releases/tag/v0.9.4), then follow [the public source guide](OPEN-SOURCES.md).
 - Official APIs: use `media_watch config set youtube`, `reddit` or `amap` with your credentials. Run `media_watch doctor --index-only` for local readiness, or add `--validate-key PROVIDER` to make one guarded probe.
 - Supported domestic platforms: run `media_watch init`, `media_watch doctor`, then `media_watch login PLATFORM` and `media_watch healthcheck PLATFORM`. Follow [setup and operations](SETUP.md) for browser prerequisites and the managed collector license.
 

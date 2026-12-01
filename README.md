@@ -9,7 +9,7 @@ Media Watch is a local-first MCP server for cross-platform research and monitori
 Install Python 3.10 or newer. Create and activate a virtual environment with [the quickstart](docs/QUICKSTART.md), then run:
 
 ```bash
-python -m pip install https://github.com/10om/media-watch-mcp/releases/download/v0.9.3/media_watch_mcp-0.9.3-py3-none-any.whl
+python -m pip install https://github.com/10om/media-watch-mcp/releases/download/v0.9.4/media_watch_mcp-0.9.4-py3-none-any.whl
 media_watch init --index-only
 media_watch demo
 media_watch mcp-config
@@ -33,7 +33,7 @@ Search results are samples. The server reports missing coverage and respects sou
 ## Documentation
 
 - [Quickstart](docs/QUICKSTART.md): wheel installation, demo, and MCP client settings.
-- [Setup and operations](docs/SETUP.md): credentials, login, diagnostics, services, and remote read-only access.
+- [Setup and operations](docs/SETUP.md): credentials, login, diagnostics, services, and authenticated remote collection.
 - [Agent Skill](skills/media-watch/SKILL.md): task guidance for search, tracking, and discovery, with references loaded only as needed.
 - [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 

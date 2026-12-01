@@ -1,6 +1,6 @@
 {
   "targets": [
-    {"source":"github-mcp-python","kind":"github-releases","repository":"modelcontextprotocol/python-sdk","interval_seconds":3600},
-    {"source":"hacker-news","kind":"feed","url":"https://news.ycombinator.com/rss","interval_seconds":3600}
+    {"source":"github-mcp-python","kind":"github-releases","source_kind":"release_feed","allow_non_social":true,"repository":"modelcontextprotocol/python-sdk","interval_seconds":3600},
+    {"source":"hacker-news","kind":"feed","source_kind":"social_ugc","url":"https://news.ycombinator.com/rss","interval_seconds":3600}
   ]
 }

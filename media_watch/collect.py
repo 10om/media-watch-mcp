@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Event, Thread
 import time
@@ -169,9 +170,33 @@ class Config(Record):
         return cls.model_validate_json(raw)
 
 
-def login_status(cfg,platform):
-    profile=Path(cfg.checkout)/"browser_data"/f"{platform}_user_data_dir"
-    return "profile_present_unverified" if profile.is_dir() else "profile_missing"
+def profile_path(cfg, platform):
+    return Path(cfg.checkout) / "browser_data" / f"{platform}_user_data_dir"
+
+
+def login_status(cfg, platform):
+    profile = profile_path(cfg, platform)
+    try:
+        if not compat.plain_directory(profile.parent) or not compat.plain_directory(profile):
+            return "profile_unsafe"
+    except FileNotFoundError:
+        return "profile_missing"
+    except OSError:
+        return "profile_unsafe"
+    marker = profile / ".platform"
+    try:
+        info = marker.lstat()
+        import stat
+        if (not stat.S_ISREG(info.st_mode) or info.st_size > 32 or
+                getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            return "profile_legacy_unverified"
+        with marker.open("rb") as file:
+            origin = file.read(32).strip().decode("ascii")
+    except (OSError, UnicodeError):
+        return "profile_legacy_unverified"
+    if origin not in {"win32", "darwin", "linux", sys.platform}:
+        return "profile_legacy_unverified"
+    return "profile_present_unverified" if origin == sys.platform else "profile_incompatible"
 
 
 # Only this fixed code runs inside the supplied checkout. No shared config file
@@ -395,6 +420,47 @@ if opts.get('manual_login') or opts.get('stop_for_login'):
             lookup=getattr(getattr(login_mod,'utils',None),name,None)
             if lookup:
                 setattr(login_mod.utils,name,watch_qr_lookup(lookup))
+        if opts['platform']=='tieba':
+            async def tieba_qr(page):
+                import base64
+                from urllib.parse import urlsplit
+                from playwright.async_api import Error as BrowserError
+                deadline=asyncio.get_running_loop().time()+6
+                while asyncio.get_running_loop().time()<deadline:
+                    frames=[frame for frame in page.frames
+                        if urlsplit(frame.url).scheme=='https'
+                        and urlsplit(frame.url).hostname in ('tieba.baidu.com','passport.baidu.com')]
+                    for frame in frames:
+                        for candidate in ('img.tang-pass-qrcode-img', '[id^="TANGRAM__"].tang-pass-qrcode img',
+                                          '.tang-pass-qrcode-img canvas', '.tang-pass-qrcode canvas'):
+                            try:
+                                qr=frame.locator(candidate).first
+                                if await qr.is_visible():
+                                    png=await qr.screenshot(timeout=700,animations='disabled')
+                                    return base64.b64encode(png).decode('ascii')
+                            except BrowserError:
+                                continue
+                    await asyncio.sleep(0.2)
+                return None
+            async def login_tieba(self):
+                from playwright.async_api import Error as BrowserError
+                page=self.context_page
+                qr=await tieba_qr(page)
+                if not qr:
+                    try:
+                        await page.locator('li.u_login').first.click(timeout=2000)
+                    except BrowserError:
+                        pass
+                    qr=await tieba_qr(page)
+                if qr:
+                    show_local_qr(qr)
+                else:
+                    login_stage('qr_not_found')
+                    if opts.get('headless_login'):
+                        raise StopCollection('login_interaction_required')
+                await self.check_login_state()
+                await asyncio.sleep(5)
+            login_cls.login_by_qrcode=login_tieba
         async def finish_login(self,*args,**kwargs):
             if entered_login:
                 client=getattr(self,{'bili':'bili','xhs':'xhs','dy':'dy','ks':'ks','wb':'wb',
@@ -890,13 +956,23 @@ def _collect(store,cfg,name,t,*,candidate_limit,background=False,interactive_sea
         return {"status":"not_configured","reason":"MediaCrawler checkout or Python environment not found"}
     selected=cfg.media.selected(t.platform) if cfg.media else set()
     audio_only_bili=t.media and t.mode=="detail" and t.platform=="bili" and "audio" in selected and "video" not in selected
-    if (cfg.require_saved_login or audio_only_bili) and not manual_login and login_status(cfg,t.platform)=="profile_missing":
-        return {"status":"login_required","reason":"saved_browser_profile_missing","failure_kind":"login_required",
-                "next_action":"complete_platform_login","manual_login_required":True}
     # Reserve budget atomically across all platform workers, but release the
     # state mutex during the network run. A profile and a global slot stay leased.
     try:
         with run_locks(cfg.checkout,t.platform) as lock_fds:
+            profile = login_status(cfg, t.platform)
+            if profile == "profile_unsafe":
+                return {"status":"failed", "reason":"profile_unsafe", "next_action":"check_profile_path_and_permissions"}
+            if profile == "profile_incompatible":
+                from uuid import uuid4
+                path = profile_path(cfg, t.platform)
+                path.rename(path.with_name(f"{path.name}.incompatible-{time.strftime('%Y%m%d')}-{uuid4().hex[:8]}"))
+                return {"status":"login_required", "reason":"relogin_required", "failure_kind":"login_required",
+                        "next_action":"complete_platform_login", "manual_login_required":True,
+                        "profile_isolated":True}
+            if profile == "profile_missing" and (cfg.require_saved_login or audio_only_bili) and not manual_login:
+                return {"status":"login_required","reason":"saved_browser_profile_missing","failure_kind":"login_required",
+                        "next_action":"complete_platform_login","manual_login_required":True}
             cleanup_stale_exports(store)
             with locked_state(cfg.checkout) as (state,save):
                 current=time.time()
@@ -922,6 +998,15 @@ def _collect(store,cfg,name,t,*,candidate_limit,background=False,interactive_sea
             result=_run(store,cfg,name,t,source,candidate_limit=candidate_limit,detail_ref=detail_ref,
                         discovery_page=discovery_page,bili_send_gap=gap,lock_fds=lock_fds,manual_login=manual_login,
                         search_page=search_page,observer=observer,cancel=cancel)
+            if profile == "profile_missing" and login_status(cfg, t.platform) == "profile_legacy_unverified":
+                try:
+                    with (profile_path(cfg, t.platform) / ".platform").open("x", encoding="ascii") as marker:
+                        marker.write(sys.platform + "\n")
+                except OSError:
+                    pass
+            if profile == "profile_legacy_unverified" and result.get("reason") == "browser_launch_failed":
+                result.update(next_action="reset_profile_and_relogin",
+                              setup_error_hint="profile_origin_unknown")
             result['session_label']=cfg.session_labels.get(t.platform)
             result['session_scope']='owner_supplied_label_unverified' if result['session_label'] else 'local_profile_unidentified'
             with locked_state(cfg.checkout) as (state,save):
@@ -1072,10 +1157,19 @@ def wait_with_guard(proc,deadline,stderr_log=None,*,observer=None,cancel=None):
                     skipped[reason]=skipped.get(reason,0)+1
                 elif NODE_RUNTIME_ERROR.search(line):
                     signals["node_runtime_error"]=True
+                    signals.setdefault("setup_error_hint", "javascript_runtime_unavailable")
                 elif LOCAL_SETUP_ERROR.search(line):
                     signals["local_setup_error"]=True
+                    if b"No module named 'pwd'" in line:
+                        hint="windows_username_unavailable"
+                    elif b"Playwright" in line or b"Executable doesn't exist" in line:
+                        hint="playwright_browser_missing"
+                    else:
+                        hint="python_dependency_unavailable"
+                    signals.setdefault("setup_error_hint", hint)
                 elif BROWSER_LAUNCH_ERROR.search(line):
                     signals["browser_launch_error"]=True
+                    signals.setdefault("setup_error_hint", "chromium_start_failed")
                 elif line.startswith(b"MEDIA_WATCH_HTTPX_GROUPS:") and len(line)<=256:
                     try:
                         groups=json.loads(line.partition(b":")[2])
@@ -1330,6 +1424,8 @@ def _run(store,cfg,name,t,source,*,candidate_limit,detail_ref=None,discovery_pag
         elif failed=="crawler_timeout":
             report.update(status="timeout",failure_kind="timeout",phase="comments" if t.comments else t.mode,
                           next_action="check_collector_before_retry",partial_export_probe=report["export_probe"])
+        if report.get("failure_kind") == "local_setup":
+            report["setup_error_hint"] = signals.get("setup_error_hint", "collector_process_start_failed")
         if manual_login:
             if failed=="login_cancelled":
                 return {**report,"mode":"login","status":"cancelled","reason":failed}

@@ -143,6 +143,15 @@ MIGRATIONS = (
     """,
     tagging.SCHEMA,
     "CREATE INDEX IF NOT EXISTS revisions_observation_time ON revisions(observed_at,seq);",
+    """
+    ALTER TABLE sources ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'social_ugc'
+        CHECK(source_kind IN ('social_ugc','official_blog','vendor_blog','news','release_feed','web_reference'));
+    UPDATE sources SET source_kind='release_feed' WHERE source LIKE 'github-%';
+    UPDATE sources SET source_kind='web_reference' WHERE source_kind='social_ugc' AND source NOT LIKE 'reddit-%'
+        AND EXISTS (SELECT 1 FROM items i JOIN revisions r USING(ref) WHERE i.source=sources.source
+            AND (json_extract(r.data,'$.coverage.body.reason') LIKE 'feed text only%'
+                 OR json_extract(r.data,'$.coverage.body.reason')='caller-supplied excerpt, not independently fetched'));
+    """,
 )
 
 
@@ -240,7 +249,7 @@ class Store:
             for name in sections for row in item.sections.get(name, ())
         )
 
-    def ingest(self, batch: Batch, *, expected=None, update_source_health=True, candidate_limit=0, metadata_only=False, query=None):
+    def ingest(self, batch: Batch, *, expected=None, update_source_health=True, candidate_limit=0, metadata_only=False, query=None, source_kind=None):
         timestamp = now()
         changed = withdrawn = unchanged = 0
         candidates=[]
@@ -264,10 +273,11 @@ class Store:
                 if latest!=seq:
                     raise ValueError("item changed during enrichment; retry the import")
             if update_source_health:
-                db.execute("""INSERT INTO sources VALUES (?,?,?,NULL)
+                db.execute("""INSERT INTO sources(source,last_success,last_attempt,source_kind) VALUES (?,?,?,coalesce(?,'social_ugc'))
                           ON CONFLICT(source) DO UPDATE SET last_success=excluded.last_success,
-                          last_attempt=excluded.last_attempt,error=NULL""",
-                       (batch.source, timestamp, timestamp))
+                          last_attempt=excluded.last_attempt,error=NULL,
+                          source_kind=coalesce(?,sources.source_kind)""",
+                       (batch.source, timestamp, timestamp, source_kind, source_kind))
             watches = db.execute("SELECT * FROM watches WHERE enabled=1 AND source=?", (batch.source,)).fetchall()
             for inc in batch.items:
                 ref = hashlib.sha256(dump([batch.source, inc.id]).encode()).hexdigest()
@@ -408,9 +418,11 @@ class Store:
             result.setdefault(row["section"],[]).append(json.loads(row["data"]))
         return result
 
-    def register_schedule(self, source, interval_seconds):
+    def register_schedule(self, source, interval_seconds, source_kind=None):
         with self.connect(write=True) as db:
-            db.execute("INSERT OR IGNORE INTO sources(source) VALUES (?)",(source,))
+            db.execute("""INSERT INTO sources(source,source_kind) VALUES (?,coalesce(?,'social_ugc'))
+                          ON CONFLICT(source) DO UPDATE SET source_kind=coalesce(?,sources.source_kind)""",
+                       (source,source_kind,source_kind))
             db.execute("""INSERT INTO schedules VALUES (?,?) ON CONFLICT(source)
                        DO UPDATE SET interval_seconds=excluded.interval_seconds""",(source,interval_seconds))
 
@@ -435,7 +447,8 @@ class Store:
         if db is None:
             with self.connect() as conn:
                 return self.sources(conn, allowed)
-        rows = db.execute("""SELECT s.*,p.interval_seconds FROM sources s
+        rows = db.execute("""SELECT s.*,p.interval_seconds,
+                         EXISTS(SELECT 1 FROM items i WHERE i.source=s.source) AS has_items FROM sources s
                           LEFT JOIN schedules p USING(source) ORDER BY source""").fetchall()
         result=[]
         for row in rows:
@@ -444,16 +457,16 @@ class Store:
             age=(datetime.now(timezone.utc)-datetime.fromisoformat(row["last_success"])).total_seconds() if row["last_success"] else None
             stale=bool(row["interval_seconds"] and age is not None and age>max(2*row["interval_seconds"],60))
             state="failed" if row["error"] else "pending" if age is None else "stale" if stale else "ok"
-            result.append({**dict(row),"status":state,"scope":"ingested_records_only",
+            result.append({**dict(row),"has_items":bool(row["has_items"]),"status":state,"scope":"ingested_records_only",
                            "seconds_since_success":max(0,int(age)) if age is not None else None})
         return result
 
-    def search(self, query, sources, sections, author_id, limit, cursor, *, alternatives=(), exclude=(), published_after=None, published_before=None, sort="recent", match="auto", tags=None):
+    def search(self, query, sources, sections, author_id, limit, cursor, *, alternatives=(), exclude=(), published_after=None, published_before=None, sort="recent", match="auto", tags=None, include_non_social=False):
         if match not in ("auto","phrase","tokens","loose_tokens"):
             raise ValueError("invalid match mode")
         if match=="auto":
             kwargs=dict(alternatives=alternatives,exclude=exclude,published_after=published_after,
-                        published_before=published_before,sort=sort,tags=tags)
+                        published_before=published_before,sort=sort,tags=tags,include_non_social=include_non_social)
             try:
                 phrase=self.search(query,sources,sections,author_id,limit,cursor,match="phrase",**kwargs)
             except ValueError:
@@ -498,7 +511,7 @@ class Store:
         scope_groups=(terms if match=="phrase" else
                       [[choices[0] for choices in group] for group in groups] if match=="tokens" else groups)
         scope = dump(["search",scope_groups,excluded,sources,sections,author_id,published_after,published_before,sort,
-                      *([tags.model_dump(exclude_none=True)] if tags else [])])
+                      include_non_social,*([tags.model_dump(exclude_none=True)] if tags else [])])
         with self.connect() as db:
             max_seq = db.execute("SELECT coalesce(max(seq),0) FROM revisions").fetchone()[0]
             ceiling, before, last_score = self.decode(cursor,scope) if cursor else (max_seq,None,None)
@@ -507,6 +520,8 @@ class Store:
             if sources:
                 extra += " AND i.source IN (" + ",".join("?" for _ in sources) + ")"
                 args.extend(sources)
+            elif not include_non_social:
+                extra += " AND i.source IN (SELECT source FROM sources WHERE source_kind='social_ugc')"
             if author_id:
                 extra += " AND r.author_id=?"
                 args.append(author_id)

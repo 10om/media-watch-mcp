@@ -14,6 +14,6 @@ description: 用 Media Watch MCP 跨网页、社媒、Feed 和产品来源主动
 | 找正在出现的热点和行业机会 | `get_source_routes(task="discover")`，看[热点发现](references/open-sources.zh-CN.md#热点发现)。 |
 | 要读口播、画面、附件或评论 | 看[证据核验](references/evidence.md)、[原生平台能力](references/native-sources.zh-CN.md)和[浏览器补证](references/browser-evidence.md)。 |
 
-`list_collectors` 查配置及连接状态，`list_sources` 查实际采到什么。旧版没有路由工具就直接调用支持的工具。只读 HTTP 用已有索引和已注册监控。遇到拒绝、限流、验证时停止该来源，改用其他已获准的独立信息来源。本部署排除政府信息源。
+`list_collectors` 查配置及连接状态，`list_sources` 查实际采到什么。旧版没有路由工具就直接调用支持的工具。只读 HTTP 用已有索引和已注册监控。若服务提供 `queue_collect`，可按单关键词、单平台提交采集，用 `get_research` 看进度、证据和缺口。查参考资料时显式选来源或传 `include_non_social=true`。遇到拒绝、限流、验证时停止该来源，改用其他已获准的独立信息来源。本部署排除政府信息源。
 
 重要结论附快照和原始出处，区分作者陈述、画面观察、评论、广告与推断；说明时间窗、缺口和待查作业。不要用热度代替证据，也不要把榜单、首屏或完成一次任务叫作全站覆盖。

@@ -30,6 +30,7 @@ def main():
     paths.extend(sorted((ROOT / 'tests').glob('test_*.py')))
     paths.extend((ROOT / 'media_watch').glob('*.py'))
     paths.extend(ROOT / 'media_watch/account_ui' / name for name in ('index.html','accounts.css','accounts.js'))
+    paths.extend(ROOT / 'media_watch/data_ui' / name for name in ('data.html','data.css','data.js'))
     paths.extend(ROOT / 'examples' / name for name in EXAMPLES)
     paths.extend(ROOT / 'skills/media-watch' / name for name in
                  ('SKILL.md','SKILL.zh-CN.md','README.md','references/browser-evidence.md',

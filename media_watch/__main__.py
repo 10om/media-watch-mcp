@@ -25,6 +25,8 @@ MAX_FILE=32*1024*1024
 class Target(Record):
     source: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
     kind: Literal["json","feed","mediacrawler","github-releases"]
+    source_kind: Literal["social_ugc","official_blog","vendor_blog","news","release_feed","web_reference"] | None = None
+    allow_non_social: bool = False
     file: Optional[str]=None
     url: Optional[str]=None
     repository: Optional[str]=Field(None,pattern=REPO_PATTERN)
@@ -34,6 +36,12 @@ class Target(Record):
 
     @model_validator(mode="after")
     def parameters(self):
+        if self.kind == "feed" and self.source_kind is None:
+            raise ValueError("declare source_kind for feed targets")
+        if self.kind == "github-releases" and self.source_kind not in {None, "release_feed"}:
+            raise ValueError("GitHub releases are release_feed")
+        if self.kind == "mediacrawler" and self.source_kind not in {None, "social_ugc"}:
+            raise ValueError("MediaCrawler exports are social_ugc")
         if self.kind=="github-releases":
             if (not self.repository or self.repository.split("/")[-1] in {".",".."} or self.url is not None
                     or self.file is not None or self.interval_seconds<3600 or not self.source.startswith("github-")):
@@ -49,6 +57,10 @@ class Target(Record):
         if self.kind!="mediacrawler" and (self.platform or self.comments_file):
             raise ValueError("platform/comments_file are only for MediaCrawler")
         return self
+
+    @property
+    def classification(self):
+        return "release_feed" if self.kind == "github-releases" else self.source_kind
 
 
 class PollerConfig(Record):
@@ -80,6 +92,8 @@ def read_export(path):
 
 
 def poll_once(store,target,base):
+    if target.classification not in {None,"social_ugc"} and not target.allow_non_social:
+        return {"status":"skipped","source":target.source,"reason":"non_social_opt_in_required"}
     if target.kind=="github-releases":
         from .open_sources import poll_github
         return poll_github(store,target.source,target.repository,target.interval_seconds)
@@ -93,7 +107,7 @@ def poll_once(store,target,base):
             batch=Batch.model_validate_json(read_bytes(base / target.file))
             if batch.source!=target.source:
                 raise ValueError("batch source does not match configured source")
-        return store.ingest(batch)
+        return store.ingest(batch,source_kind=target.classification)
     except (ValidationError, ValueError, OSError, SyntaxError) as exc:
         code="source_read_failed" if isinstance(exc,OSError) else "invalid_source_data"
         store.failed(target.source,code)
@@ -105,7 +119,7 @@ def poll(store,config_path,once):
     cfg=PollerConfig.model_validate_json(read_bytes(path,MAX_INPUT))
     for target in cfg.targets:
         try:
-            store.register_schedule(target.source,target.interval_seconds)
+            store.register_schedule(target.source,target.interval_seconds,target.classification)
         except sqlite3.Error:
             print(json.dumps({"status":"failed","source":target.source,"error":"database_unavailable"}),flush=True)
     due={target.source:0 for target in cfg.targets}
@@ -118,7 +132,7 @@ def poll(store,config_path,once):
                 except sqlite3.Error:
                     result={"status":"failed","source":target.source,"error":"database_unavailable"}
                 print(json.dumps(result,ensure_ascii=False),flush=True)
-                success &= result["status"]=="ok"
+                success &= result["status"] in {"ok","skipped"}
                 due[target.source]=monotonic()+target.interval_seconds
         if once:
             return 0 if success else 1
@@ -134,7 +148,7 @@ def main():
     p.add_argument("--db",default=os.environ.get("MEDIA_WATCH_DB"))
     p.add_argument("--home",help="managed data directory (or MEDIA_WATCH_HOME)")
     cmd=p.add_subparsers(dest="command",required=True)
-    serve=cmd.add_parser("serve",help="serve MCP over stdio or read-only loopback HTTP")
+    serve=cmd.add_parser("serve",help="serve MCP over stdio or loopback HTTP (read-only by default)")
     serve.add_argument("--collector-config")
     serve.add_argument("--transport",choices=("stdio","streamable-http"),default="stdio")
     serve.add_argument("--host",default="127.0.0.1")
@@ -236,18 +250,28 @@ def main():
     login_ui=cmd.add_parser("login-web",help="open a separate loopback-only account management page")
     login_ui.add_argument("--collector-config")
     login_ui.add_argument("--port",type=int,default=18893)
+    data_ui=cmd.add_parser("data-web",help="browse a local index without write access")
+    data_ui.add_argument("--port",type=int,default=18894)
     query_cmd=cmd.add_parser("query",help="export local search results as JSON; never makes network calls")
     query_cmd.add_argument("query")
     query_cmd.add_argument("--source",action="append",default=[])
     query_cmd.add_argument("--limit",type=int,default=20,choices=range(1,101),metavar="1–100")
     query_cmd.add_argument("--sort",choices=("recent","oldest","relevance"),default="relevance")
     query_cmd.add_argument("--cursor")
+    query_cmd.add_argument("--include-non-social",action="store_true")
     credentials=cmd.add_parser("config",help="manage local API keys without putting secrets in the command line")
     credentials.add_argument("action",choices=("set","remove"))
     credentials.add_argument("provider",choices=("amap","youtube","reddit"))
     human=cmd.add_parser("tag-human",help="add one human override for a rubric and current item hash")
     human.add_argument("rubric")
     human.add_argument("file",help="path to assessment JSON (include origin=human)")
+    backfill=cmd.add_parser("tag-backfill",help="export evidence samples or apply external agent assessments")
+    backfill.add_argument("action",choices=("export","apply"))
+    backfill.add_argument("rubric")
+    backfill.add_argument("model")
+    backfill.add_argument("--before",type=int)
+    backfill.add_argument("--limit",type=int,choices=range(1,21),default=20,metavar="1–20")
+    backfill.add_argument("--file",help="JSON array of up to 20 agent assessments for apply")
     args=p.parse_args()
     from . import onboarding as setup
     layout=setup.Layout.local(args.home)
@@ -279,6 +303,12 @@ def main():
                 raise
         if hasattr(args,"port") and not 1<=args.port<=65535:
             raise setup.SetupError("invalid_port","choose_a_port_between_1_and_65535")
+        if args.command=="data-web":
+            from .data_web import serve
+            if not args.db.is_file():
+                raise setup.SetupError("index_missing","select_an_existing_database_with_db")
+            serve(args.db,args.port)
+            return 0
         if args.command=="doctor":
             return output(setup.doctor(layout,db=args.db,config=args.collector_config,port=args.port,
                                        index_only=args.index_only,validate=args.validate_key))
@@ -328,10 +358,16 @@ def main():
             if entry.origin!="human":
                 raise setup.SetupError("invalid_tag_origin","set_origin_human_in_the_assessment")
             return output(put_tags(store,TypeAdapter(Rubric).validate_python(args.rubric),"human",[entry]))
+        elif args.command=="tag-backfill":
+            from .tags import backfill
+            if args.action=="export" and args.file or args.action=="apply" and (not args.file or args.before is not None):
+                p.error("export takes --before/--limit; apply requires --file")
+            return output(backfill(store,args.rubric,args.model,args.limit,args.before,
+                                   read_bytes(args.file,256*1024) if args.file else None))
         elif args.command=="query":
             from .server import DEFAULT_SECTIONS
             return output(store.search(args.query,sorted(set(args.source)),sorted(DEFAULT_SECTIONS),
-                                       None,args.limit,args.cursor,sort=args.sort))
+                                       None,args.limit,args.cursor,sort=args.sort,include_non_social=args.include_non_social))
         elif args.command=="resume-youtube":
             with store.connect(write=True) as db:
                 db.execute('CREATE TABLE IF NOT EXISTS youtube_control(id INTEGER PRIMARY KEY CHECK(id=1), paused INTEGER NOT NULL DEFAULT 0)')

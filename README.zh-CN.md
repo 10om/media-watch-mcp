@@ -9,7 +9,7 @@ Media Watch 是一个本地优先的跨平台信息获取与发现系统。它�
 准备 Python 3.10 或更高版本，按[快速入门](docs/QUICKSTART.zh-CN.md)创建并激活虚拟环境，再运行：
 
 ```bash
-python -m pip install https://github.com/10om/media-watch-mcp/releases/download/v0.9.3/media_watch_mcp-0.9.3-py3-none-any.whl
+python -m pip install https://github.com/10om/media-watch-mcp/releases/download/v0.9.4/media_watch_mcp-0.9.4-py3-none-any.whl
 media_watch init --index-only
 media_watch demo
 media_watch mcp-config
@@ -33,7 +33,7 @@ media_watch mcp-config
 ## 文档入口
 
 - [快速入门](docs/QUICKSTART.zh-CN.md)：安装、离线样例、连接 MCP 客户端。
-- [安装运维](docs/SETUP.zh-CN.md)：凭据、登录、诊断、自启和远端只读接入。
+- [安装运维](docs/SETUP.zh-CN.md)：凭据、登录、诊断、自启和远端采集。
 - [Agent Skill](skills/media-watch/SKILL.zh-CN.md)：按搜索、跟踪、发现的任务选工具和参考文档。
 - [贡献指南](CONTRIBUTING.md) · [版本记录](CHANGELOG.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
 

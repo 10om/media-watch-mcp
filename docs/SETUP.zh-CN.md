@@ -108,3 +108,37 @@ ssh -N -o ExitOnForwardFailure=yes -R 127.0.0.1:18892:127.0.0.1:8000 operator@re
 给访问配置鉴权和 TLS，再按 [英文 nginx 示例](SETUP.md#remote-mcp-loopback-tunnel)
 传递本地监听地址对应的 Host：`127.0.0.1:8000`。收到 421，先检查代理设置的
 Host 和端口；保留服务端的 Host/Origin 校验。扫码页仅限本机使用。
+
+### 开启远端采集
+
+HTTP 默认只读。给 MCP 服务进程配置 `MEDIA_WATCH_QUEUE_TOKEN` 后，客户端需
+在每次请求中发送 `Authorization: Bearer TOKEN`。可用
+`python -c "import secrets; print(secrets.token_urlsafe(32))"` 生成密钥。
+服务仍绑定回环地址。若使用 HTTPS 反代，请转发 Bearer 请求头，并给此路径使用
+独立配置。HTTP Basic 与 Bearer 共用同一个请求头。
+
+远端 Agent 可用 `queue_collect(platform="bili", query="…")` 提交一个样本，
+再用 `get_research(job_id=…)` 读结果、等待原因和缺口。后台采集复用本机配置和
+限速。YouTube 和 Reddit 使用已配置的官方凭据。配好高德 Key 后，鉴权模式也提供
+`search_amap_places`。删除、导入与写标签仍由本机 stdio 或 CLI 处理。
+
+### 查看索引与回填标签
+
+用 `media_watch --db PATH data-web` 启动只读数据控制台，然后访问
+`http://127.0.0.1:18894/`。数据库路径与 MCP 保持一致。升级后先正常启动 MCP
+或查询一次，让应用迁移数据库。
+
+```bash
+media_watch --db PATH tag-backfill export usefulness-v1 your-model
+media_watch --db PATH tag-backfill apply usefulness-v1 your-model --file assessments.json
+```
+
+导出结果里的 `next_before` 可传给下一页的 `--before`。让外部模型输出 JSON
+数组，每批最多 20 条，包含 `item_ref`、`content_hash`、`relevance` 和
+`value`。两个评分都用 `low`、`medium` 或 `high`。从 `results` 查看每条的
+写入结果。遇到 `stale_content` 重新导出、重新判定即可。新增的 Agent 评分计入
+`MEDIA_WATCH_TAG_DAILY_LIMIT`。
+
+账号页会显示旧资料状态和简短的本机启动诊断。已标明来自其他操作系统的资料会被
+移开并保留。无标记的旧资料会显示来源未知。贴吧没有可读取的二维码时，请用其
+正常桌面窗口登录。

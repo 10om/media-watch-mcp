@@ -10,4 +10,15 @@ Use one evidence index to research a question, track a known source, or discover
 
 Reuse [NewReleases](https://newreleases.io/) for release reminders, [RSSHub](https://docs.rsshub.app/) for individually verified feed routes, or [changedetection.io](https://github.com/dgtlmoon/changedetection.io) for selected page changes. Export an observed excerpt to the format in `examples/web-observations.json` and run `media_watch import-web-observations FILE`. There is no built-in webhook receiver. For public GitHub release targets, the config sets a minimum one-hour polling interval, with at most ten releases per poll. A 401/403/429 pauses this GitHub connector for the current database; review the provider response before running `resume-github-releases`.
 
-The Skill documents each workflow separately. `get_source_routes` presents a compact guide for the installed MCP without changing its registered tools. HTTP remains read-only for clients: it cannot import captures or schedule new work. Collection from retail, housing, local reviews, competitor app reviews or arbitrary social pages still depends on sources the agent may access; no new automated adapters are claimed for those sites.
+The Skill documents each workflow separately. `get_source_routes` presents a compact guide for the installed MCP without changing its registered tools. HTTP defaults to read-only access. Authenticated mode exposes a limited collection queue. Importing captures requires the local stdio connection. Collection from retail, housing, local reviews, competitor app reviews or arbitrary social pages still depends on sources the agent may access; no new automated adapters are claimed for those sites.
+
+### Source scope
+
+The default index search and source list cover social posts. Sources with
+another classification are available via explicit `sources` in search or
+`include_non_social=true` in search and source listing. Use the latter to see
+`source_kind` and `has_items` for excluded feeds. Declare `source_kind` in
+each RSS or Atom poll target. A non-social target also needs
+`allow_non_social: true` to make a request and ingest results. Known legacy
+RSS and release records are reclassified during migration and kept in the
+index. Restart searches that used a cursor from a previous release.

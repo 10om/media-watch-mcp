@@ -23,7 +23,7 @@ py -3.12 -m venv .venv
 安装 GitHub 发布包，然后运行虚构示例：
 
 ```bash
-python -m pip install https://github.com/10om/media-watch-mcp/releases/download/v0.9.3/media_watch_mcp-0.9.3-py3-none-any.whl
+python -m pip install https://github.com/10om/media-watch-mcp/releases/download/v0.9.4/media_watch_mcp-0.9.4-py3-none-any.whl
 media_watch init --index-only
 media_watch demo
 media_watch query 咖啡 --source media-watch-demo
@@ -39,7 +39,7 @@ media_watch query 咖啡 --source media-watch-demo
 
 ## 启用真实来源
 
-- GitHub 发布和公开 Feed：从[源码发布包](https://github.com/10om/media-watch-mcp/releases/tag/v0.9.3)获取示例，按[公开信息源指南](OPEN-SOURCES.zh-CN.md)轮询。
+- GitHub 发布和公开 Feed：从[源码发布包](https://github.com/10om/media-watch-mcp/releases/tag/v0.9.4)获取示例，按[公开信息源指南](OPEN-SOURCES.zh-CN.md)轮询。
 - 官方 API：通过 `media_watch config set youtube`、`reddit` 或 `amap` 写入相应凭据。用 `media_watch doctor --index-only` 检查本地状态，可加 `--validate-key PROVIDER` 做一次受控探测。
 - 支持的国内平台：运行 `media_watch init`、`media_watch doctor`，再用 `media_watch login PLATFORM` 登录、`media_watch healthcheck PLATFORM` 验证。[运维指南](SETUP.zh-CN.md)列出了浏览器条件和采集端许可。
 
