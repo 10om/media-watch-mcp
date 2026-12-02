@@ -62,10 +62,13 @@ directory when present. Do not commit your data directory or browser profiles.
   An occupied port may be your
   existing listener; use `service status` or choose a different port.
   On Windows, `checks.collector_runtime` verifies that the collector can
-  run Node.js via PyExecJS. To open a visible login window from a scheduled
-  task, run the task only when the Windows user is signed in.
+  run Node.js via PyExecJS and reports its version and the expected environment
+  variable names. The collector gets a limited environment with Windows
+  defaults restored when possible. To open a visible login window from a
+  scheduled task, run the task only when the Windows user is signed in.
 - **Login:** Finish normal sign-in in the Playwright window. The session is
-  reused on later collections while the platform accepts it. If the login or
+  reused on later collections while the platform accepts it. Keep each
+  `browser_data/` profile on its original operating system. If the login or
   browser fails, follow `reason` and `next_action`. When there is an active
   refusal, cooldown, or request limit the CLI returns it.
 - **Health check:** `healthcheck xhs` runs one guarded search for “图书馆”
@@ -215,8 +218,35 @@ Use `queue_collect(platform="bili", query="…")` to submit a single search
 sample. Poll `get_research(job_id=…)` for results, delays and gaps. The worker
 uses the local connector configuration and request budgets. YouTube and Reddit
 use configured official API credentials. Authenticated HTTP also exposes
-`search_amap_places` when an AMap key is configured. Deletion, imports and label
-writes remain local stdio or CLI operations.
+`search_amap_places` when an AMap key is configured. Deletion, imports, manual
+caption writes and label writes use local stdio or the CLI. Check
+`get_capabilities.tool_names` for the current connection.
+
+### Request what a video actually said
+
+1. Enable the platform for details and set local media retention. For Douyin,
+   merge `"media":{"retain":true,"platforms":{"dy":["video"]}}` into
+   `collector.json` and include `"dy"` in `detail_platforms`. Retention still
+   requires a supported source, a valid local session where required, and a
+   downloadable asset within the local media budget.
+2. Install FFmpeg and FFprobe, then set `speech.model` and `speech.whisper`
+   to absolute paths to local Whisper `.pt` weights and the Whisper executable.
+3. Call `queue_item_evidence(item_ref=REF, comments=5, transcribe=true,
+   start_seconds=0, seconds=45)`, then poll `get_research` using the returned
+   job ID. Use `comments=0` to skip comments, or `transcribe=false` for
+   comments alone. Read `get_evidence(item_ref=REF, section="transcript")`
+   for timed cues and `get_item` for `coverage.transcript.ranges_ms`.
+
+`get_media_manifest` reports `retained` separately from `playback`. The latter
+reports observed direct playback, a browser blob (`mse_blob`), an explicit
+author download restriction (`prohibited`), or `unknown` when evidence is
+missing. Existing references are classified when observed again. Browser
+streams require an authorized file supplied locally with `attach-file` for
+transcription. The local host handles collection and processing. Authenticated
+HTTP `extract_media_audio` returns the local asset ID and source time range.
+Use `transcribe_media` with the retained original asset ID for a single
+window, up to 60 seconds, without another platform request. `attach_captions`
+is available on local stdio and as `media_watch attach-captions`.
 
 ### Browse the local index and score existing records
 

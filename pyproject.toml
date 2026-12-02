@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "media-watch-mcp"
-version = "0.9.5"
+version = "0.9.6"
 description = "A local-first MCP server for evidence-aware research and monitoring across configured media sources"
 readme = "README.md"
 requires-python = ">=3.10"

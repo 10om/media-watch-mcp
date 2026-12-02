@@ -199,6 +199,16 @@ def login_status(cfg, platform):
     return "profile_present_unverified" if origin == sys.platform else "profile_incompatible"
 
 
+def isolate_incompatible_profile(cfg, platform):
+    """Caller owns the platform lease. Preserve the directory for manual recovery."""
+    from uuid import uuid4
+    if login_status(cfg,platform)!="profile_incompatible":
+        return False
+    path=profile_path(cfg,platform)
+    path.rename(path.with_name(f"{path.name}.incompatible-{time.strftime('%Y%m%d')}-{uuid4().hex[:8]}"))
+    return True
+
+
 # Only this fixed code runs inside the supplied checkout. No shared config file
 # is rewritten and no arguments are interpolated into source.
 BOOT = r"""
@@ -348,6 +358,68 @@ config.BILI_SEARCH_MODE='normal'
 config.CRAWLER_MAX_SLEEP_SEC=max(2,config.CRAWLER_MAX_SLEEP_SEC)
 if opts['platform']=='wb' and (opts.get('search_posts_cap') or opts['mode']=='creator'):
     config.ENABLE_WEIBO_FULL_TEXT=False
+if opts['platform']=='dy' and not opts.get('manual_login'):
+    from functools import wraps
+    from pathlib import Path
+    import re
+    try:
+        import store.douyin as douyin_store
+        from media_platform.douyin.core import DouYinCrawler
+        from media_platform.douyin.media import extract_video_urls
+    except ImportError:
+        # External adapters can predate this optional detail observation.
+        douyin_store=None
+
+    def douyin_playback(post):
+        video=post.get('video')
+        control=post.get('video_control') or (video.get('control') if isinstance(video,dict) else None)
+        download=control.get('download') if isinstance(control,dict) else None
+        if download is False or type(download) is int and download==0:
+            return 'prohibited'
+        urls=extract_video_urls(post) if isinstance(video,dict) else []
+        if any(isinstance(url,str) and url.startswith(('https://','http://')) for url in urls):
+            return 'direct'
+        if any(isinstance(url,str) and url.startswith('blob:') for url in urls):
+            return 'mse_blob'
+        return None
+
+    def write_playback(ident,state):
+        if re.fullmatch(r'[0-9]{1,24}',ident) and state:
+            with (Path(config.SAVE_DATA_PATH)/'douyin-playback.jsonl').open('a',encoding='utf-8') as out:
+                out.write(json.dumps([ident,state])+'\n')
+
+    if douyin_store is not None and hasattr(DouYinCrawler,'download_media'):
+        original_dy_update=douyin_store.update_douyin_aweme
+        @wraps(original_dy_update)
+        async def record_dy_playback(aweme_item):
+            state=douyin_playback(aweme_item)
+            write_playback(str(aweme_item.get('aweme_id','')),state)
+            return await original_dy_update(aweme_item)
+        douyin_store.update_douyin_aweme=record_dy_playback
+
+        original_dy_download=DouYinCrawler.download_media
+        @wraps(original_dy_download)
+        async def respect_dy_download_setting(self,aweme_item):
+            state=douyin_playback(aweme_item)
+            ident=str(aweme_item.get('aweme_id',''))
+            if state is None and opts['mode']=='detail' and re.fullmatch(r'[0-9]{1,24}',ident):
+                # Read a player only if the adapter already opened the exact detail page.
+                # Do not open pages or make further requests to classify playback.
+                for page in getattr(getattr(self,'browser_context',None),'pages',()):
+                    if page.url.split('?',1)[0].rstrip('/')!='https://www.douyin.com/video/'+ident:
+                        continue
+                    try:
+                        playing=await page.locator('video').evaluate(
+                            "(video) => video.currentSrc.startsWith('blob:')",timeout=750)
+                    except Exception:
+                        break
+                    if playing:
+                        state='mse_blob'
+                        write_playback(ident,state)
+                    break
+            if state not in ('prohibited','mse_blob'):
+                return await original_dy_download(self,aweme_item)
+        DouYinCrawler.download_media=respect_dy_download_setting
 if opts.get('manual_login') or opts.get('stop_for_login'):
     from importlib import import_module
     module,crawler,login={
@@ -954,6 +1026,13 @@ def _collect(store,cfg,name,t,*,candidate_limit,background=False,interactive_sea
     source="mediacrawler-"+t.platform
     if not (Path(cfg.checkout)/"main.py").is_file() or not Path(cfg.python).is_file():
         return {"status":"not_configured","reason":"MediaCrawler checkout or Python environment not found"}
+    if compat.WINDOWS:
+        env = compat.collector_environment()
+        missing = [name for name in ("USERNAME", "PATHEXT") if not env.get(name)]
+        if missing:
+            return {"status":"failed", "reason":"crawler_setup_failed", "failure_kind":"local_setup",
+                    "setup_error_hint":"windows_collector_environment_missing", "variables":missing,
+                    "next_action":"restore_windows_user_environment_and_restart"}
     selected=cfg.media.selected(t.platform) if cfg.media else set()
     audio_only_bili=t.media and t.mode=="detail" and t.platform=="bili" and "audio" in selected and "video" not in selected
     # Reserve budget atomically across all platform workers, but release the
@@ -964,9 +1043,7 @@ def _collect(store,cfg,name,t,*,candidate_limit,background=False,interactive_sea
             if profile == "profile_unsafe":
                 return {"status":"failed", "reason":"profile_unsafe", "next_action":"check_profile_path_and_permissions"}
             if profile == "profile_incompatible":
-                from uuid import uuid4
-                path = profile_path(cfg, t.platform)
-                path.rename(path.with_name(f"{path.name}.incompatible-{time.strftime('%Y%m%d')}-{uuid4().hex[:8]}"))
+                isolate_incompatible_profile(cfg,t.platform)
                 return {"status":"login_required", "reason":"relogin_required", "failure_kind":"login_required",
                         "next_action":"complete_platform_login", "manual_login_required":True,
                         "profile_isolated":True}
@@ -1481,6 +1558,18 @@ def _run(store,cfg,name,t,source,*,candidate_limit,detail_ref=None,discovery_pag
                         "candidate_order":"published_time" if t.latest else "platform_relevance",
                         "changed":result["changed"],"comments_observed":0}
             contents=jsonl(root,t.mode,"contents")
+            if t.platform=="dy" and (playback_path:=out/"douyin-playback.jsonl").is_file():
+                states={}
+                for line in playback_path.read_bytes().splitlines():
+                    try:
+                        ident, state = json.loads(line)
+                    except (ValueError, TypeError):
+                        continue  # A killed collector may leave an incomplete final line.
+                    if isinstance(ident, str) and state in ("prohibited","direct","mse_blob"):
+                        states[ident]=state
+                for row in contents:
+                    if isinstance(row,dict) and (state:=states.get(str(row.get("aweme_id")))):
+                        row["media_watch_playback"]=state
             selected_comments=jsonl(root,t.mode,"comments") if t.comments else None
             if not contents:
                 store.failed(source,failed or "empty_or_unverified")
@@ -1588,10 +1677,15 @@ def _retain_media(batch,root,vault,*,aliases,policy=None,selected=None):
         if not directory.is_dir() or directory.is_symlink():
             continue
         rows=item.setdefault("sections",{}).get("attachments",[])
+        prohibited=any(isinstance(row.get("value"),dict) and row["value"].get("playback")=="prohibited"
+                       for row in rows)
         item_used=item_time=0
         for p in sorted(directory.iterdir()):
             kind=EXTENSIONS.get(p.suffix.lower())
             if not kind or p.is_symlink() or not p.is_file():
+                continue
+            if kind in {"audio","video"} and prohibited:
+                skip("author_download_disabled")
                 continue
             if selected is not None and kind not in selected:
                 skip("excluded_kind")

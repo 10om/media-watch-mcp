@@ -32,11 +32,11 @@ def retained_path(vault,row):
         return path
     return None
 
-def manifest(store,ref,snapshot=None):
+def manifest(store,ref,snapshot=None,cursor=None):
     item=store.item(ref,snapshot)
     if item['status']!='ok':
         return item
-    page=store.page(ref,'attachments',item['snapshot_ref'],30,None)
+    page=store.page(ref,'attachments',item['snapshot_ref'],30,cursor)
     assets=[]
     for row in page.get('items',[]):
         v=row.get('value') or {}
@@ -51,8 +51,16 @@ def manifest(store,ref,snapshot=None):
                 url=None
         except ValueError:
             url=None
+        playback=v.get('playback') if v.get('playback') in ('direct','mse_blob','prohibited') else 'unknown'
+        reason=('author_download_disabled' if playback=='prohibited' else
+                'local_file_retained' if path else
+                'local_file_missing' if v.get('sha256') else
+                'browser_stream_requires_authorized_local_file' if playback=='mse_blob' else
+                'direct_reference_not_retained' if playback=='direct' else
+                'playback_mode_unverified')
         assets.append({'evidence_id':row['id'],'kind':v.get('kind','reference'),'name':row.get('text'),
                        'state':'local_file' if path else 'reference_only' if url else 'unavailable',
+                       'retained':bool(path),'playback':playback,'reason':reason,
                        'media_role':v.get('media_role') or ('soundtrack_reference' if v.get('source_field')=='music_download_url' else None),
                        'retention_reason':None if path else 'local_file_missing' if v.get('sha256') else 'no_retained_file',
                        'path':str(path) if path else None,
@@ -64,6 +72,30 @@ def manifest(store,ref,snapshot=None):
             'transcription_state':item['transcription_state'],'transcription_sources':item['transcription_sources'],
             'ocr_available':bool(shutil.which('tesseract')),'scope':'observed_resources_only'}
 
+def speech_assets(store, ref):
+    observed=manifest(store,ref)
+    if observed['status']!='ok':
+        return [], observed['status']
+    assets=list(observed['assets'])
+    cursor=observed['next_cursor']
+    while cursor:
+        page=manifest(store,ref,observed['snapshot_ref'],cursor)
+        if page['status']!='ok':
+            return [],page['status']
+        assets.extend(page['assets'])
+        cursor=page['next_cursor']
+    media=[row for row in assets if row['kind'] in ('audio','video')]
+    if any(row['playback']=='prohibited' for row in media):
+        return [], 'author_download_disabled'
+    usable=[row for row in media if row['retained'] and not row['derived_from_asset_id']
+            and row['media_role']!='soundtrack_reference']
+    usable.sort(key=lambda row: row['kind']!='video')
+    if usable:
+        return usable, None
+    if any(row['playback']=='mse_blob' for row in media):
+        return [], 'browser_stream_requires_authorized_local_file'
+    return [], 'no_retained_audio_or_video'
+
 
 def transcribe_window(store,cfg,ref,asset,start,seconds,language=None):
     if not cfg or not cfg.speech:
@@ -71,6 +103,9 @@ def transcribe_window(store,cfg,ref,asset,start,seconds,language=None):
     item=store.item(ref,None)
     if item['status']!='ok':
         return item
+    assets,reason=speech_assets(store,ref)
+    if not any(row['evidence_id']==asset for row in assets):
+        return {'status':'transcription_unavailable','reason':reason or 'choose_original_retained_audio_or_video'}
     with store.connect() as db:
         previous=db.execute('''SELECT 1 FROM evidence WHERE seq=? AND section='transcript'
                 AND json_extract(data,'$.asset_id')=? AND json_extract(data,'$.origin')='asr'
@@ -84,8 +119,13 @@ def transcribe_window(store,cfg,ref,asset,start,seconds,language=None):
         return {'status':'ok','reused':True,'item_ref':ref,'snapshot_ref':item['snapshot_ref'],
                 'scope':'requested_audio_window','start_seconds':start,'seconds':seconds}
     try:
-        transcribe(store,item['source'],item['native_id'],asset,cfg.speech['model'],cfg.speech['whisper'],
-                   start,seconds,language,asr_timeout=100)
+        with store.path.with_suffix(store.path.suffix+'.asr.lock').open('a') as lock:
+            try:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:
+                return {'status':'busy','reason':'transcription_busy','retry_after_seconds':15}
+            transcribe(store,item['source'],item['native_id'],asset,cfg.speech['model'],cfg.speech['whisper'],
+                       start,seconds,language,asr_timeout=100)
     except (OSError,ValueError):
         return {'status':'failed','reason':'local_transcription_unavailable','item_ref':ref}
     return {'status':'ok','item_ref':ref,'snapshot_ref':store.item(ref,None)['snapshot_ref'],
@@ -214,6 +254,15 @@ def extract_audio_window(store,ref,asset,start_ms,duration_ms,*,vault_cap=None):
             return found
         return {'status':'asset_not_retained','evidence_id':asset,'reason':'unknown_asset'}
     value=found['items'][0].get('value') or {}
+    if isinstance(value,dict) and value.get('kind') in ('video','audio'):
+        _,reason=speech_assets(store,ref)
+        if value.get('playback')=='prohibited' or reason=='author_download_disabled':
+            return {'status':'asset_not_retained','evidence_id':asset,'reason':'author_download_disabled'}
+        if value.get('playback')=='mse_blob' or reason=='browser_stream_requires_authorized_local_file':
+            return {'status':'asset_not_retained','evidence_id':asset,
+                    'reason':'browser_stream_requires_authorized_local_file'}
+        if value.get('source_field')=='music_download_url':
+            return {'status':'unsupported','evidence_id':asset,'reason':'soundtrack_is_not_program_audio'}
     vault=store.path.parent/'media-watch-assets'
     path=retained_path(vault,found['items'][0])
     if not path:

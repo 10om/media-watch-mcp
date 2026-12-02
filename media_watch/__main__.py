@@ -154,8 +154,9 @@ def main():
     serve.add_argument("--host",default="127.0.0.1")
     serve.add_argument("--port",type=int,default=8000)
     crawler=cmd.add_parser("collect",help="run one locally configured MediaCrawler target")
-    crawler.add_argument("config")
-    crawler.add_argument("target")
+    crawler.add_argument("config_or_target",help="target name, or a legacy collector config path followed by the target name")
+    crawler.add_argument("target",nargs="?")
+    crawler.add_argument("--collector-config")
     login_cmd=cmd.add_parser("login-platform",help="open the normal login screen and save one platform's session")
     login_cmd.add_argument("config")
     login_cmd.add_argument("platform",choices=PROFILES)
@@ -277,8 +278,9 @@ def main():
     layout=setup.Layout.local(args.home)
     legacy_db=Path(".state/media.sqlite3")
     managed_commands={"init","doctor","login","login-web","healthcheck","service","mcp-config"}
+    managed_collect=args.command=="collect" and args.target is None
     explicit_home=args.home or os.environ.get("MEDIA_WATCH_HOME")
-    args.db=Path(args.db or (layout.db if explicit_home or args.command in managed_commands or
+    args.db=Path(args.db or (layout.db if explicit_home or managed_collect or args.command in managed_commands or
                              (layout.db.is_file() and not legacy_db.is_file()) else legacy_db)).expanduser().resolve()
     def output(result):
         print(json.dumps(result,ensure_ascii=False),flush=True)
@@ -289,7 +291,7 @@ def main():
             return output(configure(layout,args.provider,args.action))
         if args.command=="mcp-config":
             return output(setup.mcp_config(layout,args.db,args.collector_config,client=args.client))
-        if args.command in {"serve","service","research-worker","doctor","healthcheck","login-web"}:
+        if args.command in {"serve","service","research-worker","doctor","healthcheck","login-web","collect"}:
             from .credentials import inject
             try:
                 inject(layout)
@@ -437,7 +439,14 @@ def main():
                 sleep(5)
         elif args.command in ("collect","watch-collector","resume-platform","login-platform"):
             from .collect import Config, collect, login, resume_platform
-            cfg=Config.load(args.config)
+            if args.command=="collect":
+                if args.target is not None and args.collector_config:
+                    raise setup.SetupError("multiple_collector_configs","use_collect_target_with_collector_config_option")
+                override=args.config_or_target if args.target is not None else args.collector_config
+                cfg=setup.load_config(layout,override)
+                target=args.target or args.config_or_target
+            else:
+                cfg=Config.load(args.config)
             if args.command=="login-platform":
                 print(f"Complete the site's normal login in the browser: {args.platform}",file=sys.stderr,flush=True)
                 result=login(store,cfg,args.platform)
@@ -447,7 +456,7 @@ def main():
                 print(json.dumps(resume_platform(cfg,args.platform),ensure_ascii=False),flush=True)
                 return 0
             if args.command=="collect":
-                result=collect(store,cfg,args.target)
+                result=setup.classify(collect(store,cfg,target))
                 print(json.dumps(result,ensure_ascii=False),flush=True)
                 return 0 if "posts_observed" in result else 1
             if not 3600<=args.interval_seconds<=86400 or len(args.targets)>3:
@@ -499,7 +508,7 @@ def main():
         print(json.dumps(exc.result(),ensure_ascii=False),file=sys.stderr)
         return 1
     except (ValidationError,ValueError,OSError,sqlite3.Error) as exc:
-        if args.command in managed_commands|{"config"}:
+        if args.command in managed_commands|{"config","collect"}:
             reason=("database_unavailable" if isinstance(exc,sqlite3.Error) else
                     "invalid_configuration" if isinstance(exc,ValueError) else "local_setup_io_error")
             print(json.dumps(setup.SetupError(reason,"check_local_paths_and_run_media_watch_doctor").result()),

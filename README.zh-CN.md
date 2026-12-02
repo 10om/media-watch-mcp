@@ -9,7 +9,7 @@ Media Watch 是一个本地优先的跨平台信息获取与发现系统。它�
 准备 Python 3.10 或更高版本，按[快速入门](docs/QUICKSTART.zh-CN.md)创建并激活虚拟环境，再运行：
 
 ```bash
-python -m pip install https://github.com/10om/media-watch-mcp/releases/download/v0.9.5/media_watch_mcp-0.9.5-py3-none-any.whl
+python -m pip install https://github.com/10om/media-watch-mcp/releases/download/v0.9.6/media_watch_mcp-0.9.6-py3-none-any.whl
 media_watch init --index-only
 media_watch demo
 media_watch mcp-config
@@ -29,6 +29,14 @@ media_watch mcp-config
 **按需启用来源。** GitHub Releases 和公开 RSS/Atom 不需要密钥。YouTube、Reddit 搜索和高德使用官方 API 与用户凭据。B 站、小红书、抖音、快手、微博、贴吧、知乎走独立安装的 MediaCrawler，平台功能与登录条件不同。Ego、browser-use 和 Agent-Reach 可供 Agent 补充证据，MCP 不直接运行这些工具或共享登录态。见[平台矩阵](docs/PLATFORMS.zh-CN.md)和[公开信息源](docs/OPEN-SOURCES.zh-CN.md)。
 
 检索提供有限样本。服务会说明覆盖缺口，也遵守来源限制。已提供 Windows 兼容代码和 CI，裸 Windows 的真实登录和采集尚未通过端到端验收。
+
+| 运行能力 | Windows 10/11 | macOS | Linux |
+|---|---|---|---|
+| 本机采集与 MCP 服务 | 原生 Python，MediaCrawler 依赖 Node.js，用户计划任务自启 | 原生 Python，用户 launchd 自启 | 原生 Python，systemd 用户服务自启 |
+| 可见窗口扫码 | 已登录的桌面会话 | 已登录的桌面会话 | 图形桌面会话 |
+| 文件锁、进程清理、时区 | LockFileEx、Job Object、tzdata 依赖 | flock、进程组、系统时区 | flock、进程组、系统时区 |
+
+HTTP 默认只读。配置 Bearer 后，Agent 可以排队采集，并从已留存或本机授权导入的音视频获取带时间戳的口播。媒体文件和浏览器登录态保留在采集机器。见[部署与使用](docs/SETUP.zh-CN.md)。
 
 ## 文档入口
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.6
+
+- Let authenticated HTTP clients queue a bounded comment sample or timed transcript for a specific indexed item. Keep files, manual caption imports and labels local.
+- Distinguish retained media, observed direct playback, browser blob playback, explicit download restrictions and unknown playback. Preserve multiple transcript windows on the same timeline.
+- Show restored Windows collector variables and Node.js readiness. Detect and isolate marked profiles from another operating system before launch.
+- Accept `media_watch collect TARGET` with the managed configuration and keep the existing two-argument form.
+
 ## 0.9.5
 
 - Show API providers, feed sources and evidence imports on the bilingual account page.

@@ -3,21 +3,28 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from threading import Thread
 import time
 import unittest
+from unittest.mock import patch
 
 import anyio
+import httpx
+import uvicorn
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.client.streamable_http import streamable_http_client
 
 from media_watch.collect import Config, MediaPolicy, fetch_detail, retain_media
 from media_watch import __version__
 from media_watch.media import manifest
 from media_watch.mediacrawler import import_export
 from media_watch.models import Batch
+from media_watch.server import make_server
 from media_watch.store import Store
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -91,6 +98,53 @@ async def run():
 asyncio.run(run())
 '''
 
+DOUYIN_CORE=r'''
+from pathlib import Path
+import shutil
+import config
+class Player:
+    def locator(self, query):
+        assert query == 'video'
+        return self
+    async def evaluate(self, callback, **kwargs):
+        assert 'blob:' in callback
+        return True
+class DouYinCrawler:
+    async def download_media(self, aweme_item):
+        assert aweme_item['aweme_id'] in ('42','45'), 'MSE or prohibited download attempted'
+        if aweme_item['aweme_id']=='42' and config.ENABLE_GET_MEDIA:
+            dest=Path(config.SAVE_DATA_PATH)/'douyin'/'media'/'42'
+            dest.mkdir(parents=True)
+            shutil.copyfile('fixture.mp4',dest/'post.mp4')
+'''
+
+DOUYIN_UPSTREAM=r'''
+import asyncio, json, sys
+from pathlib import Path
+import config
+from media_platform.douyin.core import DouYinCrawler, Player
+from store import douyin
+def arg(name): return sys.argv[sys.argv.index(name)+1]
+async def run():
+    ident=arg('--specified_id')
+    config.SAVE_DATA_PATH=arg('--save_data_path')
+    config.ENABLE_GET_MEDIA=arg('--get_media')=='true'
+    crawler=DouYinCrawler()
+    player=Player()
+    player.url='https://www.douyin.com/video/'+ident
+    if ident=='43':
+        from types import SimpleNamespace
+        crawler.browser_context=SimpleNamespace(pages=[player])
+    post={'aweme_id':ident,'desc':'detail body','video':{}}
+    if ident=='42':
+        post['video']['fixture_urls']=['https://example.org/fixture.mp4']
+    if ident=='44':
+        post['video']['control']={'download':False}
+    await douyin.update_douyin_aweme(aweme_item=post)
+    await crawler.download_media(aweme_item=post)
+asyncio.run(run())
+'''
+
 
 class MediaAcceptance(unittest.TestCase):
     def setUp(self):
@@ -133,6 +187,129 @@ class MediaAcceptance(unittest.TestCase):
                     return reply.structuredContent
                 await run(call)
         anyio.run(check)
+
+    def douyin_fixture(self, ident):
+        root=self.root/ident
+        package=root/"media_platform"/"douyin"
+        package.mkdir(parents=True)
+        (root/"store"/"douyin").mkdir(parents=True)
+        (root/"config.py").write_text("CRAWLER_MAX_SLEEP_SEC=0\n",encoding="utf-8")
+        (root/"main.py").write_text(DOUYIN_UPSTREAM,encoding="utf-8")
+        (package/"core.py").write_text(DOUYIN_CORE,encoding="utf-8")
+        (package/"media.py").write_text(
+            "def extract_video_urls(post): return post['video'].get('fixture_urls',[])\n",encoding="utf-8")
+        (root/"store"/"douyin"/"__init__.py").write_text(r'''
+import json
+from pathlib import Path
+import config
+async def update_douyin_aweme(aweme_item):
+    dest=Path(config.SAVE_DATA_PATH)/'douyin'/'jsonl'
+    dest.mkdir(parents=True)
+    row={'aweme_id':aweme_item['aweme_id'],'desc':'Detail evidence'}
+    if aweme_item['aweme_id']=='45':
+        row['video_download_url']='https://example.org/unverified'
+    (dest/'detail_contents_fixture.jsonl').write_text(json.dumps(row)+'\n')
+''',encoding="utf-8")
+        cfg=Config(checkout=str(root),python=sys.executable,detail_platforms=["dy"],require_saved_login=False,
+                   media=MediaPolicy(platforms={"dy":["video"]}))
+        ref=self.store.ingest(import_export("dy",[{"aweme_id":ident,"desc":"Search lead"}]),
+                              candidate_limit=1)["candidates"][0]["item_ref"]
+        return root,cfg,ref
+
+    def test_douyin_detail_does_not_mistake_unknown_for_confirmed_playback(self):
+        for ident,playback,reason in (
+            ("43","mse_blob","browser_stream_requires_authorized_local_file"),
+            ("44","prohibited","author_download_disabled"),
+            ("45","unknown","playback_mode_unverified"),
+        ):
+            with self.subTest(playback=playback):
+                _,cfg,ref=self.douyin_fixture(ident)
+                result=fetch_detail(self.store,cfg,ref,0,False,True)
+                self.assertEqual((result["posts_observed"],result["reason"]),(1,None),result)
+                asset,=manifest(self.store,ref)["assets"]
+                self.assertEqual((asset["retained"],asset["playback"],asset["reason"]),(False,playback,reason))
+                self.assertEqual(self.store.item(ref,None)["transcription_state"],"unavailable" if ident!="45" else "none")
+
+    @unittest.skipUnless(HAS_FFMPEG,"requires FFmpeg and FFprobe")
+    def test_bearer_http_queues_douyin_detail_and_reads_timed_evidence(self):
+        root,cfg,ref=self.douyin_fixture("42")
+        subprocess.run(["ffmpeg","-nostdin","-v","error","-f","lavfi","-i","color=s=64x64:r=8:d=8",
+                        "-f","lavfi","-i","sine=duration=8","-c:v","mpeg4","-c:a","aac",
+                        str(root/"fixture.mp4")],check=True,capture_output=True)
+        model=root/"fixture.pt"
+        model.touch()
+        cfg.speech={"whisper":sys.executable,"model":str(model)}
+        real_run=subprocess.run
+
+        def simulated_whisper(args,*a,**kw):
+            if Path(args[0]).resolve()!=Path(sys.executable).resolve() or "--output_format" not in args:
+                return real_run(args,*a,**kw)
+            self.assertTrue(Path(args[1]).is_file())
+            (Path(args[args.index("--output_dir")+1])/"speech.srt").write_text(SRT,encoding="utf-8")
+            return subprocess.CompletedProcess(args,0)
+
+        token="test-"+"x"*40
+        headers={"Authorization":"Bearer "+token}
+        with socket.socket() as sock, patch.dict(os.environ,{"MEDIA_WATCH_QUEUE_TOKEN":token}), \
+                patch("media_watch.speech.subprocess.run",side_effect=simulated_whisper):
+            sock.bind(("127.0.0.1",0))
+            port=sock.getsockname()[1]
+            server=uvicorn.Server(uvicorn.Config(make_server(self.store,cfg,http=True,port=port),
+                                                log_level="warning",access_log=False))
+            worker=Thread(target=server.run,kwargs={"sockets":[sock]},daemon=True)
+            worker.start()
+            try:
+                deadline=time.monotonic()+8
+                while not server.started and worker.is_alive() and time.monotonic()<deadline:
+                    time.sleep(.05)
+                self.assertTrue(server.started)
+                url=f"http://127.0.0.1:{port}/mcp"
+                self.assertEqual(httpx.post(url,trust_env=False).status_code,401)
+
+                async def exercise():
+                    async with httpx.AsyncClient(headers=headers,trust_env=False) as client, \
+                            streamable_http_client(url,http_client=client) as (r,w,_), ClientSession(r,w) as mcp:
+                        await mcp.initialize()
+                        tools={tool.name for tool in (await mcp.list_tools()).tools}
+                        self.assertTrue({"queue_item_evidence","transcribe_media","extract_media_audio"}<=tools)
+                        self.assertTrue({"attach_captions","put_tags","delete_watch"}.isdisjoint(tools))
+
+                        async def call(tool,**kwargs):
+                            reply=await mcp.call_tool(tool,kwargs)
+                            self.assertFalse(reply.isError,reply)
+                            return reply.structuredContent
+
+                        catalog=await call("get_capabilities")
+                        self.assertEqual(set(catalog["tool_names"]),tools)
+                        job=await call("queue_item_evidence",item_ref=ref,start_seconds=2,seconds=4)
+                        self.assertEqual(job["status"],"queued",job)
+                        with anyio.fail_after(22):
+                            while (status:=await call("get_research",job_id=job["job_id"]))["has_pending_work"]:
+                                await anyio.sleep(.25)
+                        self.assertEqual(status["status"],"finished",status)
+                        self.assertEqual([x["kind"] for x in status["tasks"]],["item_evidence","transcribe"])
+                        clip,= (await call("get_evidence",item_ref=ref,section="transcript"))["items"]
+                        self.assertEqual((clip["start_ms"],clip["end_ms"],clip["text"]),
+                                         (3000,5125,"这里具体讲了提示注入的风险"))
+                        media=await call("get_media_manifest",item_ref=ref)
+                        asset,=[a for a in media["assets"] if a["retained"]]
+                        self.assertNotIn("path",asset)
+                        self.assertEqual(media["coverage"]["transcript"]["ranges_ms"],[[3000,5125]])
+                        extracted=await call("extract_media_audio",item_ref=ref,evidence_id=asset["evidence_id"],
+                                             start_ms=2000,duration_ms=4000)
+                        self.assertEqual(extracted["source_window_ms"],[2000,6000])
+                        self.assertNotIn("path",extracted)
+                        second=await call("transcribe_media",item_ref=ref,evidence_id=asset["evidence_id"],
+                                          start_seconds=4,seconds=4)
+                        self.assertEqual(second["status"],"ok",second)
+                        item=await call("get_item",item_ref=ref)
+                        self.assertEqual(item["coverage"]["transcript"]["ranges_ms"],[[3000,7125]])
+
+                anyio.run(exercise)
+            finally:
+                server.should_exit=True
+                worker.join(8)
+                self.assertFalse(worker.is_alive())
 
     @unittest.skipUnless(HAS_FFMPEG,"requires FFmpeg and FFprobe")
     def test_audio_windows_over_stdio(self):

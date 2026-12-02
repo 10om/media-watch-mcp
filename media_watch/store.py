@@ -662,8 +662,14 @@ class Store:
                   ELSE 'imported_caption' END
                 ELSE 'translation' END AS state FROM evidence
                 WHERE seq=? AND section='transcript' ORDER BY state""",(row["seq"],))]
+            transcript = doc["coverage"].get("transcript", {})
+            unavailable = transcript.get("state") in {"unavailable","failed"}
+            if not states and not unavailable:
+                unavailable = db.execute("""SELECT 1 FROM evidence WHERE seq=? AND section='attachments'
+                    AND json_extract(data,'$.value.playback') IN ('mse_blob','prohibited') LIMIT 1""",
+                    (row["seq"],)).fetchone() is not None
             return {"status":"ok",**self.summary(row,doc),
-                "transcription_state":states[0] if len(states)==1 else "mixed" if states else "none",
+                "transcription_state":states[0] if len(states)==1 else "mixed" if states else "unavailable" if unavailable else "none",
                 "transcription_sources":states,"coverage":{"title":{
                 "state":"complete" if doc["title"] else "unknown","deliverable_count":int(bool(doc["title"]))},
                 **{section:{**doc["coverage"].get(section,{"state":"unknown"}),

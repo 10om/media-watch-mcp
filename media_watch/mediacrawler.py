@@ -137,6 +137,15 @@ def import_export(platform,contents,comments=None):
                 assets.append(evidence(f"{key}-{index}",f"{kind} {index}",
                     **({"image_number":index} if kind=="image" else {}),
                     value={"kind":kind,"reference":_strip_query(url_value),"read":False,"source_field":key}))
+        playback = obj.get("media_watch_playback") if platform == "dy" else None
+        if playback in ("direct", "mse_blob", "prohibited"):
+            for asset in assets:
+                if asset["value"]["kind"] == "video":
+                    asset["value"]["playback"] = playback
+                elif playback == "prohibited" and asset["value"]["kind"] == "audio":
+                    asset["value"]["playback"] = playback
+            if not any(asset["value"]["kind"] == "video" for asset in assets):
+                assets.append(evidence("video-playback", "video playback", value={"kind":"video","playback":playback}))
         sections={}
         coverage={}
         if any(key in obj for key in bodies):
@@ -146,7 +155,7 @@ def import_export(platform,contents,comments=None):
         if platform=="zhihu" and isinstance(desc,str) and desc and desc!=body:
             sections["body"].extend(evidence(f"description-{i//4000}",desc[i:i+4000],field_name="desc")
                                     for i in range(0,len(desc),4000))
-        if any(key in obj for _,key in media_fields):
+        if assets or any(key in obj for _,key in media_fields):
             sections["attachments"]=assets
             coverage["attachments"]={"state":"sampled","reason":"references in export; files not fetched"}
         metrics=[evidence(key,str(obj[key]),field_name=key,value=measured(obj[key])) for key in METRICS if obj.get(key) is not None]

@@ -15,7 +15,8 @@ KEYS = {
 }
 API_SEARCH = ("youtube", "reddit")
 MC_MEDIA = {"bili", "xhs", "dy", "ks", "wb"}
-AUTHENTICATED_TOOLS = frozenset({"queue_collect", "search_amap_places"})
+AUTHENTICATED_TOOLS = frozenset({"queue_collect", "search_amap_places", "queue_item_evidence",
+                                 "extract_media_audio", "transcribe_media"})
 
 SOURCE_CATALOG = {
     "api": ("youtube", "reddit", "amap"),
@@ -153,6 +154,11 @@ def inventory(store, cfg=None, *, read_only=False, mode=None):
                                     "requires_agent_browser":True,"scheduled_collection":False,
                                     "accepted_platforms":sorted(HOSTS), **BROWSER_ROUTES},
             "local_media":{"ffmpeg":bool(shutil.which("ffmpeg")),"ffprobe":bool(shutil.which("ffprobe")),
+                           "native_retention_platforms": sorted(
+                               p for p in cfg.detail_platforms
+                               if p in {"bili","dy","ks","wb"} and cfg.media
+                               and cfg.media.selected(p)&({"audio","video"} if p=="bili" else {"video"})
+                           ) if cfg else [],
                            "whisper_configured":bool(cfg and cfg.speech and
                               all(Path(path).is_file() for path in cfg.speech.values()))}}
 
@@ -172,7 +178,11 @@ def catalog(store, cfg=None, *, mode=None):
                       "process_running":"unknown"},
             "access_modes":{
                 "local_writable":{"transport":"stdio", "browser_import":True},
-                "read_only":{"transport":"streamable-http", "browser_import":False},
+                "read_only":{"transport":"streamable-http", "browser_import":False,
+                             "write_tools":"requires_bearer_or_local_stdio"},
                 "authenticated_queue":{"transport":"streamable-http", "browser_import":False,
-                                       "additional_tools":sorted(AUTHENTICATED_TOOLS)},
+                                       "additional_tools":sorted(AUTHENTICATED_TOOLS),
+                                       "media_output":"local_files_only_return_timing_and_evidence_refs",
+                                       "caption_import":"local_stdio_or_cli",
+                                       "authorization":"bearer_token_required"},
             }}

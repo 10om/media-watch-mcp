@@ -18,7 +18,8 @@ from pydantic import ValidationError
 
 from . import capabilities, platform_compat as compat
 from .capabilities import KEYS
-from .collect import Config, login_status
+from .collect import Config, isolate_incompatible_profile, login_status
+from .guard import RunBusy, run_locks
 from .mediacrawler import PROFILES
 from .store import Store
 
@@ -190,6 +191,12 @@ def _windows_collector_runtime(cfg):
     """Check the isolated child environment without importing any platform adapter."""
     if not Path(cfg.python).is_file():
         return {"status":"missing", "next_action":"run_media_watch_init"}
+    env=compat.collector_environment()
+    required=("USERNAME","PATHEXT")
+    missing=[key for key in required if not env.get(key)]
+    if missing:
+        return {"status":"failed","reason":"windows_collector_environment_missing","variables":missing,
+                "next_action":"start_media_watch_from_a_windows_user_session"}
     probe = (
         "import getpass, sys\n"
         "try:\n    getpass.getuser()\n"
@@ -201,19 +208,20 @@ def _windows_collector_runtime(cfg):
     )
     try:
         result = subprocess.run([cfg.python, "-I", "-c", probe],
-                                env=compat.collector_environment(), capture_output=True, timeout=12)
+                                env=env, capture_output=True, timeout=12)
     except (OSError, subprocess.SubprocessError):
         return {"status":"failed", "next_action":"check_collector_python"}
     if result.returncode == 0:
         version=result.stdout.strip()
-        return {"status":"verified", "runtime":"node",
+        return {"status":"verified", "runtime":"node", "node_on_collector_path":True,
                 "version":version.decode("ascii") if re.fullmatch(rb"v\d+\.\d+\.\d+",version) else None}
     reason, action = {
         3: ("windows_username_unavailable", "run_under_a_windows_user_account"),
         4: ("execjs_unavailable", "install_collector_dependencies"),
         5: ("node_runtime_unavailable", "install_nodejs_and_restart_with_node_on_path"),
     }.get(result.returncode, ("collector_runtime_failed", "check_collector_python"))
-    return {"status":"failed", "reason":reason, "next_action":action}
+    return {"status":"failed", "reason":reason, "next_action":action,
+            "node_on_collector_path":bool(shutil.which("node",path=env.get("PATH","")))}
 
 
 def init(layout, *, index_only=False, db=None):
@@ -346,7 +354,23 @@ def doctor(layout, *, db=None, config=None, port=8000, index_only=False, validat
             problems |= bool(missing_env)
         platforms = set(cfg.live_search_platforms) | set(cfg.detail_platforms) | {t.platform for t in cfg.targets.values()}
         checks["profiles"] = {p:login_status(cfg,p) for p in sorted(platforms)}
-        problems |= any(status in {"profile_incompatible","profile_unsafe"} for status in checks["profiles"].values())
+        recovery={}
+        for platform, status in checks["profiles"].items():
+            if status!="profile_incompatible":
+                continue
+            try:
+                with run_locks(cfg.checkout,platform):
+                    if isolate_incompatible_profile(cfg,platform):
+                        checks["profiles"][platform]="relogin_required"
+                        recovery[platform]={"status":"isolated","next_action":f"media_watch login {platform}"}
+                    else:
+                        checks["profiles"][platform]=login_status(cfg,platform)
+            except (OSError,RunBusy):
+                recovery[platform]={"status":"isolation_deferred","next_action":"close_active_collector_and_rerun_doctor"}
+        if recovery:
+            checks["profile_recovery"]=recovery
+        problems |= any(status in {"relogin_required","profile_incompatible","profile_unsafe"}
+                        for status in checks["profiles"].values())
         problems |= bool(missing or changed) or checks["browser"]["status"] != "launch_verified"
     index = Path(db or layout.db)
     checks["index"] = {"status":"present_unverified" if index.is_file() else "missing",

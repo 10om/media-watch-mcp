@@ -9,7 +9,7 @@ Media Watch is a local-first MCP server for cross-platform research and monitori
 Install Python 3.10 or newer. Create and activate a virtual environment with [the quickstart](docs/QUICKSTART.md), then run:
 
 ```bash
-python -m pip install https://github.com/10om/media-watch-mcp/releases/download/v0.9.5/media_watch_mcp-0.9.5-py3-none-any.whl
+python -m pip install https://github.com/10om/media-watch-mcp/releases/download/v0.9.6/media_watch_mcp-0.9.6-py3-none-any.whl
 media_watch init --index-only
 media_watch demo
 media_watch mcp-config
@@ -29,6 +29,14 @@ Merge the generated `mcpServers` entry into your MCP client and restart it. For 
 **Optional sources.** GitHub releases and public RSS/Atom can run without keys. YouTube, Reddit search and AMap use official APIs with your credentials. Bilibili, Xiaohongshu, Douyin, Kuaishou, Weibo, Tieba and Zhihu use a separately installed MediaCrawler runtime; supported functions and sign-in requirements vary. Ego, browser-use and Agent-Reach can supply evidence to import; the MCP does not run those tools or share browser sessions. See [the source matrix](docs/PLATFORMS.md) and [public sources](docs/OPEN-SOURCES.md).
 
 Search results are samples. The server reports missing coverage and respects source limits. Windows compatibility and CI are included; the clean Windows live login and collection flow has not passed end-to-end acceptance.
+
+| Runtime | Windows 10/11 | macOS | Linux |
+|---|---|---|---|
+| Local collector and MCP service | Native Python, Node.js for MediaCrawler, per-user Task Scheduler | Native Python, per-user launchd | Native Python, systemd user service |
+| Visible QR login | Signed-in desktop session | Signed-in desktop session | Graphical session |
+| Locks, process cleanup and time zones | LockFileEx, Job Objects, bundled tzdata dependency | flock, process groups, system time zones | flock, process groups, system time zones |
+
+HTTP defaults to read-only. With a Bearer token an agent can queue collection and request timed speech from a retained or locally supplied audio/video file. Files and browser sessions stay on the collector host. See [HTTP and media setup](docs/SETUP.md#authenticated-collection).
 
 ## Documentation
 

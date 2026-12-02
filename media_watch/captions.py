@@ -83,10 +83,21 @@ def item_with_captions(item,raw,asset_id,origin,offset_ms=0,extra=None,*,parsed=
         if meta.get("source_url"):
             row["url"]=meta["source_url"]
     data["sections"]["transcript"]=sorted(rest+segments,key=lambda row:(row.get("asset_id") or "",row.get("start_ms") or 0,row["id"]))
+    all_cues=data["sections"]["transcript"]
+    one_timeline=all(row.get("asset_id")==asset_id for row in all_cues)
+    if one_timeline:
+        ranges=[]
+        for start,end in sorted((row["start_ms"],row["end_ms"]) for row in all_cues
+                                if row.get("start_ms") is not None and row.get("end_ms") is not None):
+            if ranges and start<=ranges[-1][1]:
+                ranges[-1][1]=max(end,ranges[-1][1])
+            else:
+                ranges.append([start,end])
+    report_ranges=one_timeline and len(ranges)<=100
     data["coverage"]["transcript"]={
         "state":"sampled","reason":"imported timed cues; full media coverage not asserted"
-              + ("; ranges omitted (more than 100 or multiple assets)" if len(ranges)>100 or rest else ""),
-        "ranges_ms":ranges if len(ranges)<=100 and not rest else [],
+              + ("; ranges omitted (more than 100 or multiple assets)" if not report_ranges else ""),
+        "ranges_ms":ranges if report_ranges else [],
     }
     return Item.model_validate(data)
 

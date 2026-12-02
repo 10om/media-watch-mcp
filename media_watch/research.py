@@ -186,6 +186,45 @@ def start(store,cfg,plan):
         job=_new(db,data,data['platforms'],time.time())
     return {'status':'queued','job_id':job,'reused':False,**selection}
 
+def queue_item_evidence(store,cfg,ref,comments,transcribe,start,seconds,language):
+    from .media import speech_assets
+    item=store.item(ref,None)
+    if item['status']!='ok':
+        return {'status':item['status'],'item_ref':ref}
+    if not comments and not transcribe:
+        return {'status':'invalid','reason':'request_comments_or_transcription'}
+    if transcribe and (not cfg or not cfg.speech):
+        return {'status':'not_configured','reason':'local_transcription_not_configured'}
+    assets,reason=speech_assets(store,ref) if transcribe else ([],None)
+    platform=item['source'].removeprefix('mediacrawler-')
+    unavailable=reason in ('author_download_disabled','browser_stream_requires_authorized_local_file')
+    refresh=bool(comments or (transcribe and not assets and not unavailable))
+    if transcribe and unavailable and not comments:
+        return {'status':'transcription_unavailable','reason':reason,'item_ref':ref}
+    if refresh and (not cfg or item['source']!='mediacrawler-'+platform or
+                    platform not in cfg.detail_platforms or platform=='xhs'):
+        return {'status':'unsupported','reason':'use_retained_media_or_a_supported_detail_source'}
+    if transcribe and refresh and not assets and not unavailable:
+        if platform not in ('bili','dy','ks','wb'):
+            return {'status':'unsupported','reason':'platform_has_no_native_media_retention'}
+        if not cfg.media or not (cfg.media.selected(platform)&({'audio','video'} if platform=='bili' else {'video'})):
+            return {'status':'not_configured','reason':'configure_media_retention_for_platform'}
+    plan=Plan(question='Evidence for one indexed item',angles=[Angle(name='evidence',queries=['evidence'])],
+              max_discovery=1,max_details=0).model_dump()
+    spec={'kind':'item_evidence','platform':platform if refresh else 'local-media','item_ref':ref,
+          'start':start,'seconds':seconds,'language':language,'comments':comments,'transcribe':transcribe,
+          'refresh':refresh}
+    plan.update(item_evidence=spec,index_only=not refresh,reddit_communities=[])
+    with store.connect(write=True) as db:
+        old=db.execute("SELECT id FROM research_jobs WHERE state='queued' AND plan=?",(dump(plan),)).fetchone()
+        if old:
+            return {'status':'queued','job_id':old['id'],'item_ref':ref,'reused':True}
+        if db.execute("SELECT count(*) FROM research_jobs WHERE state='queued'").fetchone()[0]>=MAX_ACTIVE:
+            return {'status':'queue_full'}
+        job=_new(db,plan,[],time.time(),special=spec)
+        db.execute("UPDATE research_jobs SET seeded=1 WHERE id=?",(job,))
+    return {'status':'queued','job_id':job,'item_ref':ref,'reused':False}
+
 
 def selector(platform,value):
     value=value.strip()
@@ -278,7 +317,8 @@ def _compact(result):
             'posts_observed','comments_observed','comment_sample_exported','has_more','scope','upstream_rows_seen',
             'sample_post_cap','media_state','media_policy_reason','media_scope','media','not_covered','reused_recent_sample',
             'sorted_by','fresh_window','export_probe','export_error_type','partial_export_probe','session_label','session_scope',
-            'export_row_counts','posts_indexable','comments_indexed_in_sample','httpx_count_accuracy','non_httpx_stack'}}
+            'export_row_counts','posts_indexable','comments_indexed_in_sample','httpx_count_accuracy','non_httpx_stack',
+            'item_ref','snapshot_ref','start_seconds','seconds','reused'}}
 
 
 def _add(db,job,plan,facet,rows,query,*,cache=False,session_label=None,session_scope=None):
@@ -510,6 +550,14 @@ def _adapt_api(db,task,job,plan,spec,result,current,tally):
 
 def _execute(store,cfg,t,job,spec):
     p=t['platform']
+    if t['kind']=='item_evidence':
+        from .media import speech_assets
+        assets,reason=speech_assets(store,spec['item_ref']) if spec['transcribe'] else ([],None)
+        if spec['refresh']:
+            return collect.fetch_detail(store,cfg,spec['item_ref'],spec['comments'],False,
+                spec['transcribe'] and not assets and reason not in (
+                    'author_download_disabled','browser_stream_requires_authorized_local_file'),background=True)
+        return {'status':'ok'}
     if t['kind']=='api_search':
         if p=='youtube-api':
             from .youtube import search
@@ -562,7 +610,8 @@ def _execute(store,cfg,t,job,spec):
                                     spec.get('media',False),background=True)
     if t['kind']=='transcribe':
         from .media import transcribe_window
-        return transcribe_window(store,cfg,spec['item_ref'],spec['asset_id'],spec['start'],spec['seconds'])
+        return transcribe_window(store,cfg,spec['item_ref'],spec['asset_id'],spec['start'],spec['seconds'],
+                                 language=spec.get('language'))
     return {'status':'unsupported','reason':'unknown_task_type'}
 
 
@@ -729,6 +778,21 @@ def _save_result(store,t,job,result):
         observations=_thread_observations(store,spec['item_ref'],author_id=spec.get('author_id'),
                                           creator_only=bool(spec.get('creator_only')),ids=result.get('comment_sample_ids'))
     details=_compact(result)
+    speech_task=None
+    if t['kind']=='item_evidence' and state in ('ok','partial') and not result.get('reason'):
+        from .media import speech_assets
+        gaps=[]
+        if spec['comments'] and not result.get('comment_sample_exported'):
+            gaps.append('comment_sample_not_verified')
+        if spec['transcribe']:
+            assets,reason=speech_assets(store,spec['item_ref'])
+            if not assets:
+                gaps.append(reason)
+            else:
+                speech_task={'item_ref':spec['item_ref'],'asset_id':assets[0]['evidence_id'],
+                             'start':spec['start'],'seconds':spec['seconds'],'language':spec['language']}
+        if gaps:
+            details['evidence_gaps']=gaps
     if t['kind']=='xhs_evidence' and state in ('ok','partial'):
         evidence_gaps=[]
         if spec['comments'] and not result.get('comment_sample_exported'):
@@ -757,6 +821,8 @@ def _save_result(store,t,job,result):
                        (job['id'],t['id'])).fetchone()
         if not row or row['state']!='queued' or row['status']!='running' or row['lease']!=t['lease']:
             return
+        if speech_task:
+            _task(db,job['id'],'local-media','transcribe',t['facet'],speech_task,65,current)
         if job['monitor'] and (verified or result.get('started_at') or result.get('http_status')) and not result.get('reused_recent_sample'):
             db.execute("UPDATE research_monitors SET last_run_at=? WHERE id=?",(current,job['monitor']))
         tally=Counter()
@@ -1082,7 +1148,7 @@ def status(store,job,limit=12,*,include_low=False):
         current_refs={r['ref']:r['withdrawn'] for r in db.execute('''SELECT i.ref,i.withdrawn FROM items i
                       JOIN research_leads l ON l.ref=i.ref WHERE l.job=?''',(job,))}
         leads=[r for r in leads if current_refs.get(r['item_ref'])==0]
-        dedicated_monitor=any(t['kind'] in ('creator','thread') for t in tasks)
+        dedicated_monitor=any(t['kind'] in ('creator','thread','item_evidence') for t in tasks)
         reviews=[] if dedicated_monitor else [_angle_review(db,a,leads,plan) for a in plan['angles']]
     filtered=relevance.shortlist(leads,limit,include_low=include_low)
     eligible=filtered if not include_low else relevance.shortlist(leads,limit)
@@ -1114,6 +1180,7 @@ def status(store,job,limit=12,*,include_low=False):
         elif review['citations'] and len(review['index_sources'])==1:
             review['action']='verify_quote_and_seek_independent_source'
     return {'status':row['state'],'job_id':job,'question':plan['question'],'scope':'observed_samples_only',
+            **({'item_ref':plan['item_evidence']['item_ref']} if 'item_evidence' in plan else {}),
             'index_only':plan.get('index_only',not tasks),
             'next_at_epoch':next_at,'lease_recovery_at_epoch':lease_expiry,'has_pending_work':next_at is not None or lease_expiry is not None,
             'started_at_epoch':row['started'],

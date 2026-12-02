@@ -53,7 +53,9 @@ Python 环境及 Playwright Chromium。使用采集端前请接受 MediaCrawler 
   `checks.sources` 与 MCP 的 `list_collectors.source_readiness` 区分未配置、
   缺少会话、当前暂停以及可尝试但未验证，并分别列出功能。端口显示占用时先查看
   `service status` 或指定另一个端口。
-  Windows 上，`checks.collector_runtime` 会验证采集器能否通过 PyExecJS 运行 Node.js。
+  Windows 上，`checks.collector_runtime` 会验证采集器能否通过 PyExecJS 运行 Node.js，
+  并报告版本和缺失变量名。采集器只继承运行所需的环境变量，可自动恢复的 Windows
+  默认值会显示在诊断里。请把 `browser_data/` 留在原来的操作系统上。
   通过计划任务打开登录窗口时，请选择「只在用户登录时运行」。
 - **登录：**在窗口完成该平台的正常扫码和验证；登录有效时，后续采集复用
   同一个目录。失败按 `reason`、`next_action` 处理，CLI 会报告平台暂停或冷却。
@@ -180,7 +182,30 @@ HTTP 默认只读。给 MCP 服务进程配置 `MEDIA_WATCH_QUEUE_TOKEN` 后，�
 远端 Agent 可用 `queue_collect(platform="bili", query="…")` 提交一个样本，
 再用 `get_research(job_id=…)` 读结果、等待原因和缺口。后台采集复用本机配置和
 限速。YouTube 和 Reddit 使用已配置的官方凭据。配好高德 Key 后，鉴权模式也提供
-`search_amap_places`。删除、导入与写标签仍由本机 stdio 或 CLI 处理。
+`search_amap_places`。删除、导入、手工字幕和写标签通过本机 stdio 或 CLI 处理。
+当前连接实际可见的工具以 `get_capabilities.tool_names` 为准。
+
+### 取得视频口播证据
+
+1. 在 `collector.json` 的 `detail_platforms` 加入 `dy`，并合入
+   `"media":{"retain":true,"platforms":{"dy":["video"]}}`，开启抖音视频留存。
+   采集仍需本机正常登录态和可合法下载的资产，受文件大小与时长预算限制。
+2. 安装 FFmpeg 和 FFprobe。在 `speech.model` 和 `speech.whisper` 分别填写
+   本机 Whisper `.pt` 权重与 Whisper 可执行文件的绝对路径。
+3. 用 `queue_item_evidence(item_ref=REF, comments=5, transcribe=true,
+   start_seconds=0, seconds=45)` 排队，拿任务 ID 调 `get_research`。
+   `comments=0` 只做转写，`transcribe=false` 且指定评论数可单独补评论。
+   从 `get_evidence(item_ref=REF, section="transcript")` 读取带时间戳的句子，
+   通过 `get_item` 的 `coverage.transcript.ranges_ms` 查已覆盖的区间。
+
+`get_media_manifest` 分别报告是否有本地文件（`retained`）和观察到的播放方式
+（`playback`）。后者可能是直链 `direct`、浏览器 blob `mse_blob`、作者明确
+关闭下载 `prohibited`，或暂时缺少证据的 `unknown`。旧记录在重新观察后才分类。
+浏览器流需要先在本机通过 `attach-file` 导入有权使用的文件才能转写。文件在采集
+机器上，鉴权 HTTP 的 `extract_media_audio` 返回证据 ID 和原始时间区间。
+若已有原始媒体资产，可用其 ID 调 `transcribe_media` 转写不超过 60 秒的片段，
+该操作无需再次访问平台。手工回写字幕用本机 stdio 的 `attach_captions` 或
+`media_watch attach-captions`。
 
 ### 查看索引与回填标签
 
