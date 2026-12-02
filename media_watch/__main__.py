@@ -456,7 +456,9 @@ def main():
                 print(json.dumps(resume_platform(cfg,args.platform),ensure_ascii=False),flush=True)
                 return 0
             if args.command=="collect":
-                result=setup.classify(collect(store,cfg,target))
+                result=collect(store,cfg,target)
+                if result.get("reason") or result.get("status") not in {"ok","partial"}:
+                    result=setup.classify(result)
                 print(json.dumps(result,ensure_ascii=False),flush=True)
                 return 0 if "posts_observed" in result else 1
             if not 3600<=args.interval_seconds<=86400 or len(args.targets)>3:
